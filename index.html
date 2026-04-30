@@ -231,6 +231,12 @@
       background: #eee;
       max-height: 80vh;
       position: relative;
+      outline: none;
+    }
+
+    .canvas-wrap:focus {
+      border-color: #222;
+      box-shadow: 0 0 0 3px rgba(34, 34, 34, 0.12);
     }
 
     .canvas-stage {
@@ -271,6 +277,95 @@
       font-size: 12px;
       color: #555;
       pointer-events: none;
+    }
+
+    .floating-minimap {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      z-index: 1000;
+      padding: 6px;
+      border: 1px solid #bbb;
+      border-radius: 12px;
+      background: rgba(250, 250, 250, 0.96);
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+      user-select: none;
+    }
+
+    .floating-minimap.hidden {
+      display: none;
+    }
+
+    .floating-minimap-header {
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 6px;
+      height: 22px;
+      margin-bottom: 4px;
+      cursor: move;
+    }
+
+    .floating-minimap-grip {
+      flex: 1 1 auto;
+      height: 18px;
+      border-radius: 8px;
+      background:
+        radial-gradient(circle, #aaa 1px, transparent 1px) 0 0 / 7px 7px;
+      opacity: 0.45;
+    }
+
+    .floating-minimap-close {
+      width: 22px;
+      height: 22px;
+      min-width: 22px;
+      padding: 0;
+      border-radius: 999px;
+      background: #333;
+      color: white;
+      font-size: 16px;
+      line-height: 22px;
+      text-align: center;
+    }
+
+    .minimap-stage {
+      position: relative;
+      display: inline-block;
+      background: white;
+      border: 1px solid #ccc;
+      cursor: crosshair;
+      line-height: 0;
+    }
+
+    .minimap-canvas {
+      display: block;
+      background: white;
+    }
+
+    .minimap-viewport {
+      position: absolute;
+      border: 2px solid #111;
+      background: rgba(255, 255, 255, 0.18);
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.75);
+      box-sizing: border-box;
+      pointer-events: none;
+      min-width: 6px;
+      min-height: 6px;
+    }
+
+    .minimap-loading {
+      position: absolute;
+      left: 6px;
+      top: 6px;
+      z-index: 2;
+      padding: 4px 7px;
+      border-radius: 7px;
+      background: rgba(255, 255, 255, 0.92);
+      border: 1px solid #ddd;
+      font-size: 11px;
+      color: #555;
+      pointer-events: none;
+      line-height: 1.2;
     }
 
     .error {
@@ -367,6 +462,18 @@
 
 <div id="result"></div>
 
+<div id="floatingMinimap" class="floating-minimap hidden">
+  <div id="floatingMinimapHeader" class="floating-minimap-header">
+    <div class="floating-minimap-grip"></div>
+    <button id="floatingMinimapClose" class="floating-minimap-close" type="button" aria-label="Close">×</button>
+  </div>
+  <div id="floatingMinimapStage" class="minimap-stage">
+    <canvas id="floatingMinimapCanvas" class="minimap-canvas"></canvas>
+    <div id="floatingMinimapViewport" class="minimap-viewport"></div>
+    <div id="floatingMinimapLoading" class="minimap-loading" style="display:none"></div>
+  </div>
+</div>
+
 <script type="module">
   import * as pdfjsLib from "./pdf.mjs";
 
@@ -376,6 +483,13 @@
   const THRESHOLD_DEBOUNCE_MS = 450;
   const TILE_RENDER_DEBOUNCE_MS = 120;
   const TILE_MARGIN_LOGICAL = 160;
+
+  // Minimap is intentionally lazy now.
+  // It is off by default and rendered only after the user enables it for a page.
+  const MINIMAP_RENDER_DEBOUNCE_MS = 2000;
+  const MINIMAP_VISIBILITY_DEBOUNCE_MS = 120;
+  const MINIMAP_MAX_WIDTH = 300;
+  const MINIMAP_MAX_HEIGHT = 220;
 
   const MIN_RENDER_SCALE = 0.5;
   const MAX_RENDER_SCALE = 6;
@@ -417,6 +531,7 @@
       scheduledThreshold: "Порог страницы {pageA} ↔ {pageB}: {current} → {pending}. Пересчёт начнётся после паузы.",
       applyingThreshold: "Пересчитываю порог страницы {pageA} ↔ {pageB}: {threshold}.",
       tileLoading: "Рендер видимой области...",
+      minimapLoading: "Миникарта...",
 
       selectBothPdfs: "Выберите оба PDF-файла.",
       noPages: "Нет страниц для сравнения.",
@@ -439,6 +554,8 @@
       showFirstLayer: "Первый PDF",
       showSecondLayer: "Второй PDF",
       showDiffLayer: "Diff",
+      showMinimapLayer: "Карта",
+      closeMinimap: "Закрыть карту",
       thresholdControls: "Порог",
       thresholdDown: "Уменьшить порог",
       thresholdUp: "Увеличить порог",
@@ -460,7 +577,7 @@
       moveLeft: "Влево",
       moveRight: "Вправо",
       pageHelp:
-        "Порог и качество настраиваются отдельно для этой страницы. Порог можно нажать несколько раз подряд — пересчёт применится после паузы. При высоком качестве рендерится только текущая видимая область. Скролльте к нужному месту, включайте/выключайте слои и двигайте второй PDF мышью или стрелками. Shift + стрелка = шаг 10 px."
+        "Карта выключена по умолчанию, чтобы не тормозить старт. Включите «Карта» на нужной странице — она появится в правом верхнем углу. Карту можно перетащить и закрыть крестиком. Если видимых страниц с включённой картой нет, карта скрывается. Стрелки двигают второй PDF: 1 px, Shift + стрелка = 10 px."
     },
 
     en: {
@@ -492,6 +609,7 @@
       scheduledThreshold: "Page {pageA} ↔ {pageB} threshold: {current} → {pending}. Recalculation will start after a short pause.",
       applyingThreshold: "Recalculating page {pageA} ↔ {pageB} threshold: {threshold}.",
       tileLoading: "Rendering visible area...",
+      minimapLoading: "Minimap...",
 
       selectBothPdfs: "Select both PDF files.",
       noPages: "No pages to compare.",
@@ -514,6 +632,8 @@
       showFirstLayer: "First PDF",
       showSecondLayer: "Second PDF",
       showDiffLayer: "Diff",
+      showMinimapLayer: "Map",
+      closeMinimap: "Close map",
       thresholdControls: "Threshold",
       thresholdDown: "Decrease threshold",
       thresholdUp: "Increase threshold",
@@ -535,7 +655,7 @@
       moveLeft: "Left",
       moveRight: "Right",
       pageHelp:
-        "Threshold and quality are adjusted separately for this page. You can click threshold several times in a row — recalculation is applied after a short pause. At high quality, only the current visible area is rendered. Scroll to the area you need, toggle layers, and move the second PDF with the mouse or arrow buttons. Shift + arrow = 10 px step."
+        "The map is off by default to keep startup fast. Enable Map on the needed page — it will appear in the top-right corner. The map can be dragged and closed with ×. If there are no visible pages with Map enabled, it hides. Keyboard arrows move the second PDF: 1 px, Shift + arrow = 10 px."
     }
   };
 
@@ -564,9 +684,19 @@
   const resultEl = document.getElementById("result");
   const hintEl = document.getElementById("hint");
 
+  const floatingMinimap = document.getElementById("floatingMinimap");
+  const floatingMinimapHeader = document.getElementById("floatingMinimapHeader");
+  const floatingMinimapClose = document.getElementById("floatingMinimapClose");
+  const floatingMinimapStage = document.getElementById("floatingMinimapStage");
+  const floatingMinimapCanvas = document.getElementById("floatingMinimapCanvas");
+  const floatingMinimapViewport = document.getElementById("floatingMinimapViewport");
+  const floatingMinimapLoading = document.getElementById("floatingMinimapLoading");
+
   let currentStatus = null;
   let pageResults = [];
   let refreshTimer = null;
+  let visibilityTimer = null;
+  let activeMinimapResult = null;
   let currentPdfA = null;
   let currentPdfB = null;
 
@@ -597,8 +727,11 @@
     pageResults = [];
     resultEl.innerHTML = "";
     currentStatus = null;
+    activeMinimapResult = null;
     currentPdfA = null;
     currentPdfB = null;
+    hideFloatingMinimap(true);
+
     statusEl.className = "status";
     statusEl.textContent = "";
   });
@@ -610,6 +743,9 @@
       pageResults = [];
       resultEl.innerHTML = "";
       currentStatus = null;
+      activeMinimapResult = null;
+      hideFloatingMinimap(true);
+
       statusEl.className = "status";
 
       if (!pdfAInput.files[0] || !pdfBInput.files[0]) {
@@ -678,9 +814,18 @@
           showSecond: true,
           showDiff: true,
 
+          // Important: off by default. Minimap is expensive and should be user-triggered.
+          showMinimap: false,
+
           tileRenderTimer: null,
           tileRenderVersion: 0,
           isRenderingTile: false,
+
+          minimapRenderTimer: null,
+          minimapRenderVersion: 0,
+          minimapRatio: 1,
+          minimapWidth: 0,
+          minimapHeight: 0,
 
           changedPixels: 0,
           onlyAPixels: 0,
@@ -714,6 +859,45 @@
       compareBtn.disabled = false;
     }
   });
+
+  window.addEventListener("scroll", () => {
+    scheduleActiveMinimapSelection(MINIMAP_VISIBILITY_DEBOUNCE_MS);
+  }, { passive: true });
+
+  window.addEventListener("resize", () => {
+    scheduleActiveMinimapSelection(MINIMAP_VISIBILITY_DEBOUNCE_MS);
+  });
+
+  floatingMinimapClose.addEventListener("click", () => {
+    if (activeMinimapResult) {
+      activeMinimapResult.showMinimap = false;
+      updateControlValues(activeMinimapResult);
+    }
+
+    activeMinimapResult = null;
+    hideFloatingMinimap(true);
+  });
+
+  floatingMinimapStage.addEventListener("click", (event) => {
+    if (!activeMinimapResult || !activeMinimapResult.dom?.canvasWrap || !activeMinimapResult.minimapRatio) {
+      return;
+    }
+
+    const result = activeMinimapResult;
+    const rect = floatingMinimapStage.getBoundingClientRect();
+    const x = (event.clientX - rect.left) / result.minimapRatio;
+    const y = (event.clientY - rect.top) / result.minimapRatio;
+
+    const wrap = result.dom.canvasWrap;
+    wrap.scrollLeft = x * result.zoom - wrap.clientWidth / 2;
+    wrap.scrollTop = y * result.zoom - wrap.clientHeight / 2;
+    wrap.focus({ preventScroll: true });
+
+    updateMinimapViewport(result);
+    scheduleTileRender(result, 0);
+  });
+
+  attachFloatingMinimapDragHandlers();
 
   applyTranslations();
 
@@ -759,6 +943,9 @@
     });
 
     hintEl.innerHTML = t("hintHtml");
+    floatingMinimapClose.title = t("closeMinimap");
+    floatingMinimapClose.setAttribute("aria-label", t("closeMinimap"));
+    floatingMinimapLoading.textContent = t("minimapLoading");
   }
 
   function showStatus(key, vars = {}, isError = false) {
@@ -874,11 +1061,13 @@
 
   function clearAllTimers() {
     window.clearTimeout(refreshTimer);
+    window.clearTimeout(visibilityTimer);
 
     for (const result of pageResults) {
       clearPendingQualityTimer(result);
       clearPendingThresholdTimer(result);
       clearTileRenderTimer(result);
+      clearMinimapRenderTimer(result);
     }
   }
 
@@ -894,6 +1083,10 @@
 
       for (const result of pageResults) {
         scheduleTileRender(result, 0);
+
+        if (activeMinimapResult === result) {
+          scheduleMinimapRender(result, MINIMAP_RENDER_DEBOUNCE_MS);
+        }
       }
 
       showStatus("done", { count: pageResults.length });
@@ -913,6 +1106,8 @@
       resultEl.appendChild(createPageResultElement(result));
       scheduleTileRender(result, 0);
     }
+
+    scheduleActiveMinimapSelection(0);
   }
 
   function createPageResultElement(result) {
@@ -929,7 +1124,7 @@
     const stats = document.createElement("div");
     stats.className = "stats";
 
-    const controls = createPageControls(result, stats);
+    const controls = createPageControls(result);
 
     const pageHelp = document.createElement("div");
     pageHelp.className = "page-help";
@@ -937,6 +1132,12 @@
 
     const canvasWrap = document.createElement("div");
     canvasWrap.className = "canvas-wrap";
+    canvasWrap.tabIndex = 0;
+    canvasWrap.setAttribute("role", "application");
+    canvasWrap.setAttribute("aria-label", t("pageTitle", {
+      pageA: result.pageA,
+      pageB: result.pageB
+    }));
 
     const stage = document.createElement("div");
     stage.className = "canvas-stage";
@@ -965,8 +1166,13 @@
 
     updateStageSize(result);
     attachDragHandlers(canvasWrap, visibleCanvas, result);
+    attachKeyboardOffsetHandlers(canvasWrap, result);
 
     canvasWrap.addEventListener("scroll", () => {
+      if (activeMinimapResult === result) {
+        updateMinimapViewport(result);
+      }
+
       scheduleTileRender(result, TILE_RENDER_DEBOUNCE_MS);
     });
 
@@ -995,26 +1201,44 @@
     const showFirstInput = createCheckbox(result.showFirst, t("showFirstLayer"));
     const showSecondInput = createCheckbox(result.showSecond, t("showSecondLayer"));
     const showDiffInput = createCheckbox(result.showDiff, t("showDiffLayer"));
+    const showMinimapInput = createCheckbox(result.showMinimap, t("showMinimapLayer"));
 
     showFirstInput.input.addEventListener("change", () => {
       result.showFirst = showFirstInput.input.checked;
+      setActiveMinimapResultIfEnabled(result, true);
       scheduleTileRender(result, 0);
     });
 
     showSecondInput.input.addEventListener("change", () => {
       result.showSecond = showSecondInput.input.checked;
+      setActiveMinimapResultIfEnabled(result, true);
       scheduleTileRender(result, 0);
     });
 
     showDiffInput.input.addEventListener("change", () => {
       result.showDiff = showDiffInput.input.checked;
+      setActiveMinimapResultIfEnabled(result, true);
       scheduleTileRender(result, 0);
+    });
+
+    showMinimapInput.input.addEventListener("change", () => {
+      result.showMinimap = showMinimapInput.input.checked;
+      updateControlValues(result);
+
+      if (result.showMinimap) {
+        setActiveMinimapResult(result, true);
+      } else if (activeMinimapResult === result) {
+        activeMinimapResult = null;
+        hideFloatingMinimap(true);
+        scheduleActiveMinimapSelection(MINIMAP_VISIBILITY_DEBOUNCE_MS);
+      }
     });
 
     layersGroup.appendChild(layersTitle);
     layersGroup.appendChild(showFirstInput.label);
     layersGroup.appendChild(showSecondInput.label);
     layersGroup.appendChild(showDiffInput.label);
+    layersGroup.appendChild(showMinimapInput.label);
 
     const thresholdGroup = document.createElement("div");
     thresholdGroup.className = "control-group";
@@ -1032,6 +1256,7 @@
     pageThresholdValue.textContent = String(result.threshold);
 
     thresholdDownButton.addEventListener("click", () => {
+      setActiveMinimapResultIfEnabled(result, true);
       schedulePageThresholdChange(
         result,
         getPendingThreshold(result) - THRESHOLD_STEP
@@ -1039,6 +1264,7 @@
     });
 
     thresholdUpButton.addEventListener("click", () => {
+      setActiveMinimapResultIfEnabled(result, true);
       schedulePageThresholdChange(
         result,
         getPendingThreshold(result) + THRESHOLD_STEP
@@ -1046,6 +1272,7 @@
     });
 
     thresholdResetButton.addEventListener("click", () => {
+      setActiveMinimapResultIfEnabled(result, true);
       schedulePageThresholdChange(result, result.baseThreshold);
     });
 
@@ -1071,14 +1298,17 @@
     zoomValue.textContent = `${Math.round(result.zoom * 100)}%`;
 
     zoomOutButton.addEventListener("click", () => {
+      setActiveMinimapResultIfEnabled(result, true);
       changeZoom(result, result.zoom - 0.25);
     });
 
     zoomInButton.addEventListener("click", () => {
+      setActiveMinimapResultIfEnabled(result, true);
       changeZoom(result, result.zoom + 0.25);
     });
 
     zoomResetButton.addEventListener("click", () => {
+      setActiveMinimapResultIfEnabled(result, true);
       changeZoom(result, 1);
     });
 
@@ -1104,6 +1334,7 @@
     qualityValue.textContent = `${formatScale(result.renderScale)}x`;
 
     qualityDownButton.addEventListener("click", () => {
+      setActiveMinimapResultIfEnabled(result, true);
       schedulePageQualityChange(
         result,
         getPendingRenderScale(result) - 0.5
@@ -1111,6 +1342,7 @@
     });
 
     qualityUpButton.addEventListener("click", () => {
+      setActiveMinimapResultIfEnabled(result, true);
       schedulePageQualityChange(
         result,
         getPendingRenderScale(result) + 0.5
@@ -1118,6 +1350,7 @@
     });
 
     qualityResetButton.addEventListener("click", () => {
+      setActiveMinimapResultIfEnabled(result, true);
       schedulePageQualityChange(
         result,
         result.baseRenderScale
@@ -1187,6 +1420,8 @@
     arrowGrid.appendChild(downButton);
 
     const applyOffsetAndRedraw = () => {
+      setActiveMinimapResultIfEnabled(result, true);
+
       const x = Number(offsetXInput.value);
       const y = Number(offsetYInput.value);
 
@@ -1194,15 +1429,7 @@
       result.offsetY = Number.isFinite(y) ? Math.round(y) : 0;
 
       scheduleTileRender(result, 0);
-      updateControlValues(result);
-    };
-
-    const moveOffset = (dx, dy) => {
-      result.offsetX += dx;
-      result.offsetY += dy;
-      offsetXInput.value = String(result.offsetX);
-      offsetYInput.value = String(result.offsetY);
-      scheduleTileRender(result, 0);
+      scheduleMinimapRender(result, MINIMAP_RENDER_DEBOUNCE_MS);
       updateControlValues(result);
     };
 
@@ -1211,30 +1438,30 @@
 
     upButton.addEventListener("click", (event) => {
       const step = event.shiftKey ? 10 : 1;
-      moveOffset(0, -step);
+      movePageOffset(result, 0, -step);
     });
 
     downButton.addEventListener("click", (event) => {
       const step = event.shiftKey ? 10 : 1;
-      moveOffset(0, step);
+      movePageOffset(result, 0, step);
     });
 
     leftButton.addEventListener("click", (event) => {
       const step = event.shiftKey ? 10 : 1;
-      moveOffset(-step, 0);
+      movePageOffset(result, -step, 0);
     });
 
     rightButton.addEventListener("click", (event) => {
       const step = event.shiftKey ? 10 : 1;
-      moveOffset(step, 0);
+      movePageOffset(result, step, 0);
     });
 
     resetOffsetButton.addEventListener("click", () => {
+      setActiveMinimapResultIfEnabled(result, true);
       result.offsetX = 0;
       result.offsetY = 0;
-      offsetXInput.value = "0";
-      offsetYInput.value = "0";
       scheduleTileRender(result, 0);
+      scheduleMinimapRender(result, MINIMAP_RENDER_DEBOUNCE_MS);
       updateControlValues(result);
     });
 
@@ -1243,9 +1470,9 @@
     offsetGroup.appendChild(offsetYLabel);
     offsetGroup.appendChild(arrowGrid);
 
-    controls.appendChild(thresholdGroup);
     controls.appendChild(zoomGroup);
     controls.appendChild(qualityGroup);
+    controls.appendChild(thresholdGroup);
     controls.appendChild(offsetGroup);
     controls.appendChild(layersGroup);
 
@@ -1257,7 +1484,8 @@
       offsetYInput,
       showFirstInput: showFirstInput.input,
       showSecondInput: showSecondInput.input,
-      showDiffInput: showDiffInput.input
+      showDiffInput: showDiffInput.input,
+      showMinimapInput: showMinimapInput.input
     };
 
     return controls;
@@ -1290,6 +1518,17 @@
     return button;
   }
 
+  function movePageOffset(result, dx, dy) {
+    setActiveMinimapResultIfEnabled(result, true);
+
+    result.offsetX += dx;
+    result.offsetY += dy;
+
+    scheduleTileRender(result, 0);
+    scheduleMinimapRender(result, MINIMAP_RENDER_DEBOUNCE_MS);
+    updateControlValues(result);
+  }
+
   function changeZoom(result, requestedZoom) {
     if (!result.dom) {
       return;
@@ -1304,6 +1543,12 @@
     updateControlValues(result);
     restoreScrollCenter(canvasWrap, center);
     scheduleTileRender(result, 0);
+
+    window.requestAnimationFrame(() => {
+      if (activeMinimapResult === result) {
+        updateMinimapViewport(result);
+      }
+    });
   }
 
   function updateStageSize(result) {
@@ -1345,6 +1590,13 @@
     if (result.tileRenderTimer) {
       window.clearTimeout(result.tileRenderTimer);
       result.tileRenderTimer = null;
+    }
+  }
+
+  function clearMinimapRenderTimer(result) {
+    if (result.minimapRenderTimer) {
+      window.clearTimeout(result.minimapRenderTimer);
+      result.minimapRenderTimer = null;
     }
   }
 
@@ -1417,6 +1669,7 @@
 
       updateControlValues(result);
       scheduleTileRender(result, 0);
+      scheduleMinimapRender(result, MINIMAP_RENDER_DEBOUNCE_MS);
     }, THRESHOLD_DEBOUNCE_MS);
   }
 
@@ -1430,6 +1683,23 @@
     result.tileRenderTimer = window.setTimeout(() => {
       result.tileRenderTimer = null;
       renderVisibleTile(result);
+    }, delay);
+  }
+
+  function scheduleMinimapRender(result, delay = MINIMAP_RENDER_DEBOUNCE_MS) {
+    if (!result.showMinimap || !result.dom || !currentPdfA || !currentPdfB) {
+      return;
+    }
+
+    if (activeMinimapResult !== result) {
+      return;
+    }
+
+    clearMinimapRenderTimer(result);
+
+    result.minimapRenderTimer = window.setTimeout(() => {
+      result.minimapRenderTimer = null;
+      renderMinimap(result);
     }, delay);
   }
 
@@ -1495,6 +1765,10 @@
       populateStats(stats, result);
       updateControlValues(result);
 
+      if (activeMinimapResult === result) {
+        updateMinimapViewport(result);
+      }
+
       if (Math.abs(effectiveScale - result.renderScale) > 0.001) {
         result.pendingRenderScale = effectiveScale;
         result.renderScale = effectiveScale;
@@ -1508,6 +1782,270 @@
         loadingBadge.style.display = "none";
       }
     }
+  }
+
+  async function renderMinimap(result) {
+    if (!result.showMinimap || !result.dom || !currentPdfA || !currentPdfB || activeMinimapResult !== result) {
+      return;
+    }
+
+    const version = ++result.minimapRenderVersion;
+
+    const ratio = getMinimapRatio(result);
+    const minimapWidth = Math.max(1, Math.ceil(result.logicalWidth * ratio));
+    const minimapHeight = Math.max(1, Math.ceil(result.logicalHeight * ratio));
+    const pdfScale = result.baseRenderScale * ratio;
+
+    result.minimapRatio = ratio;
+    result.minimapWidth = minimapWidth;
+    result.minimapHeight = minimapHeight;
+
+    floatingMinimapLoading.style.display = "block";
+    floatingMinimapLoading.textContent = t("minimapLoading");
+
+    try {
+      const sourceXB = -result.offsetX * ratio;
+      const sourceYB = -result.offsetY * ratio;
+
+      const [miniA, miniB] = await Promise.all([
+        renderPageTile(currentPdfA, result.pageA, pdfScale, 0, 0, minimapWidth, minimapHeight),
+        renderPageTile(currentPdfB, result.pageB, pdfScale, sourceXB, sourceYB, minimapWidth, minimapHeight)
+      ]);
+
+      if (version !== result.minimapRenderVersion || activeMinimapResult !== result) {
+        return;
+      }
+
+      const diff = makeDiffOverlay(miniA, miniB, result.threshold);
+
+      floatingMinimapCanvas.width = minimapWidth;
+      floatingMinimapCanvas.height = minimapHeight;
+      floatingMinimapCanvas.style.width = `${minimapWidth}px`;
+      floatingMinimapCanvas.style.height = `${minimapHeight}px`;
+
+      const ctx = floatingMinimapCanvas.getContext("2d", { willReadFrequently: true });
+      ctx.clearRect(0, 0, minimapWidth, minimapHeight);
+      ctx.fillStyle = "white";
+      ctx.fillRect(0, 0, minimapWidth, minimapHeight);
+
+      ctx.globalAlpha = 0.22;
+      ctx.drawImage(miniB, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.drawImage(diff.canvas, 0, 0);
+
+      updateMinimapViewport(result);
+    } catch (error) {
+      console.error(error);
+    } finally {
+      if (version === result.minimapRenderVersion && activeMinimapResult === result) {
+        floatingMinimapLoading.style.display = "none";
+      }
+    }
+  }
+
+  function getMinimapRatio(result) {
+    return Math.min(
+      MINIMAP_MAX_WIDTH / Math.max(1, result.logicalWidth),
+      MINIMAP_MAX_HEIGHT / Math.max(1, result.logicalHeight),
+      1
+    );
+  }
+
+  function showFloatingMinimap() {
+    floatingMinimap.classList.remove("hidden");
+  }
+
+  function hideFloatingMinimap(clearCanvas = false) {
+    floatingMinimap.classList.add("hidden");
+    floatingMinimapLoading.style.display = "none";
+
+    if (clearCanvas) {
+      floatingMinimapCanvas.width = 1;
+      floatingMinimapCanvas.height = 1;
+      floatingMinimapViewport.style.width = "0px";
+      floatingMinimapViewport.style.height = "0px";
+    }
+  }
+
+  function hasEnabledMinimapPages() {
+    return pageResults.some((result) => result.showMinimap);
+  }
+
+  function setActiveMinimapResultIfEnabled(result, userInitiated = false) {
+    if (result.showMinimap) {
+      setActiveMinimapResult(result, userInitiated);
+    }
+  }
+
+  function setActiveMinimapResult(result, userInitiated = false) {
+    if (!result || !result.showMinimap || !result.dom) {
+      return;
+    }
+
+    activeMinimapResult = result;
+    showFloatingMinimap();
+    updateControlValues(result);
+    updateMinimapViewport(result);
+    scheduleMinimapRender(result, userInitiated ? 0 : MINIMAP_RENDER_DEBOUNCE_MS);
+  }
+
+  function scheduleActiveMinimapSelection(delay = MINIMAP_VISIBILITY_DEBOUNCE_MS) {
+    window.clearTimeout(visibilityTimer);
+
+    if (!hasEnabledMinimapPages()) {
+      activeMinimapResult = null;
+      hideFloatingMinimap(true);
+      return;
+    }
+
+    visibilityTimer = window.setTimeout(() => {
+      visibilityTimer = null;
+      updateActiveMinimapFromVisiblePages();
+    }, delay);
+  }
+
+  function updateActiveMinimapFromVisiblePages() {
+    if (!hasEnabledMinimapPages()) {
+      activeMinimapResult = null;
+      hideFloatingMinimap(true);
+      return;
+    }
+
+    const selected = chooseVisibleMinimapPage();
+
+    if (!selected) {
+      activeMinimapResult = null;
+      hideFloatingMinimap(false);
+      return;
+    }
+
+    if (activeMinimapResult !== selected) {
+      setActiveMinimapResult(selected, false);
+    } else {
+      showFloatingMinimap();
+      updateMinimapViewport(selected);
+    }
+  }
+
+  function chooseVisibleMinimapPage() {
+    let best = null;
+    let bestArea = 0;
+    let bestTop = Infinity;
+
+    for (const result of pageResults) {
+      if (!result.showMinimap || !result.dom?.block) {
+        continue;
+      }
+
+      const rect = result.dom.block.getBoundingClientRect();
+
+      const visibleLeft = Math.max(0, rect.left);
+      const visibleTop = Math.max(0, rect.top);
+      const visibleRight = Math.min(window.innerWidth, rect.right);
+      const visibleBottom = Math.min(window.innerHeight, rect.bottom);
+
+      const visibleWidth = Math.max(0, visibleRight - visibleLeft);
+      const visibleHeight = Math.max(0, visibleBottom - visibleTop);
+      const area = visibleWidth * visibleHeight;
+
+      if (area <= 0) {
+        continue;
+      }
+
+      const betterArea = area > bestArea;
+      const sameAreaHigher = area === bestArea && rect.top < bestTop;
+
+      if (betterArea || sameAreaHigher) {
+        best = result;
+        bestArea = area;
+        bestTop = rect.top;
+      }
+    }
+
+    return best;
+  }
+
+  function updateMinimapViewport(result) {
+    if (!result || activeMinimapResult !== result || !result.dom?.canvasWrap) {
+      return;
+    }
+
+    const wrap = result.dom.canvasWrap;
+    const ratio = result.minimapRatio || getMinimapRatio(result);
+
+    if (!ratio || !result.minimapWidth || !result.minimapHeight) {
+      return;
+    }
+
+    const logicalX = wrap.scrollLeft / result.zoom;
+    const logicalY = wrap.scrollTop / result.zoom;
+    const logicalWidth = wrap.clientWidth / result.zoom;
+    const logicalHeight = wrap.clientHeight / result.zoom;
+
+    const left = clamp(logicalX * ratio, 0, result.minimapWidth);
+    const top = clamp(logicalY * ratio, 0, result.minimapHeight);
+    const width = clamp(logicalWidth * ratio, 6, result.minimapWidth - left);
+    const height = clamp(logicalHeight * ratio, 6, result.minimapHeight - top);
+
+    floatingMinimapViewport.style.left = `${left}px`;
+    floatingMinimapViewport.style.top = `${top}px`;
+    floatingMinimapViewport.style.width = `${width}px`;
+    floatingMinimapViewport.style.height = `${height}px`;
+  }
+
+  function attachFloatingMinimapDragHandlers() {
+    let dragging = false;
+    let startX = 0;
+    let startY = 0;
+    let startLeft = 0;
+    let startTop = 0;
+
+    floatingMinimapHeader.addEventListener("pointerdown", (event) => {
+      if (event.target === floatingMinimapClose) {
+        return;
+      }
+
+      dragging = true;
+      startX = event.clientX;
+      startY = event.clientY;
+
+      const rect = floatingMinimap.getBoundingClientRect();
+      startLeft = rect.left;
+      startTop = rect.top;
+
+      floatingMinimapHeader.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    });
+
+    floatingMinimapHeader.addEventListener("pointermove", (event) => {
+      if (!dragging) {
+        return;
+      }
+
+      const nextLeft = startLeft + event.clientX - startX;
+      const nextTop = startTop + event.clientY - startY;
+
+      const maxLeft = Math.max(8, window.innerWidth - floatingMinimap.offsetWidth - 8);
+      const maxTop = Math.max(8, window.innerHeight - floatingMinimap.offsetHeight - 8);
+
+      floatingMinimap.style.left = `${clamp(nextLeft, 8, maxLeft)}px`;
+      floatingMinimap.style.top = `${clamp(nextTop, 8, maxTop)}px`;
+      floatingMinimap.style.right = "auto";
+    });
+
+    floatingMinimapHeader.addEventListener("pointerup", (event) => {
+      dragging = false;
+
+      try {
+        floatingMinimapHeader.releasePointerCapture(event.pointerId);
+      } catch (_) {
+        // Ignore if pointer capture is already released.
+      }
+    });
+
+    floatingMinimapHeader.addEventListener("pointercancel", () => {
+      dragging = false;
+    });
   }
 
   function getVisibleTileLogicalRect(result) {
@@ -1810,6 +2348,7 @@
     refs.showFirstInput.checked = result.showFirst;
     refs.showSecondInput.checked = result.showSecond;
     refs.showDiffInput.checked = result.showDiff;
+    refs.showMinimapInput.checked = result.showMinimap;
   }
 
   function updatePendingQualityValue(result) {
@@ -1864,6 +2403,10 @@
     );
   }
 
+  function clamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
+  }
+
   function captureScrollCenter(element) {
     const scrollWidth = Math.max(1, element.scrollWidth);
     const scrollHeight = Math.max(1, element.scrollHeight);
@@ -1896,6 +2439,9 @@
     };
 
     canvasWrap.addEventListener("pointerdown", (event) => {
+      setActiveMinimapResultIfEnabled(result, true);
+      canvasWrap.focus({ preventScroll: true });
+
       isDragging = true;
       lastClientX = event.clientX;
       lastClientY = event.clientY;
@@ -1919,6 +2465,7 @@
         lastClientY = event.clientY;
         updateControlValues(result);
         scheduleDragRender();
+        scheduleMinimapRender(result, MINIMAP_RENDER_DEBOUNCE_MS);
       }
     });
 
@@ -1933,12 +2480,45 @@
       }
 
       scheduleTileRender(result, 0);
+      scheduleMinimapRender(result, MINIMAP_RENDER_DEBOUNCE_MS);
     });
 
     canvasWrap.addEventListener("pointercancel", () => {
       isDragging = false;
       canvas.classList.remove("dragging");
       scheduleTileRender(result, 0);
+      scheduleMinimapRender(result, MINIMAP_RENDER_DEBOUNCE_MS);
+    });
+  }
+
+  function attachKeyboardOffsetHandlers(canvasWrap, result) {
+    canvasWrap.addEventListener("click", () => {
+      setActiveMinimapResultIfEnabled(result, true);
+      canvasWrap.focus({ preventScroll: true });
+    });
+
+    canvasWrap.addEventListener("keydown", (event) => {
+      let dx = 0;
+      let dy = 0;
+
+      const step = event.shiftKey ? 10 : 1;
+
+      if (event.key === "ArrowUp") {
+        dy = -step;
+      } else if (event.key === "ArrowDown") {
+        dy = step;
+      } else if (event.key === "ArrowLeft") {
+        dx = -step;
+      } else if (event.key === "ArrowRight") {
+        dx = step;
+      } else {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      movePageOffset(result, dx, dy);
     });
   }
 
