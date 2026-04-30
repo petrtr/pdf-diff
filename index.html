@@ -56,6 +56,15 @@
       cursor: pointer;
     }
 
+    input[type="number"] {
+      padding: 7px;
+      width: 90px;
+    }
+
+    input[type="checkbox"] {
+      cursor: pointer;
+    }
+
     button {
       padding: 10px 18px;
       border: none;
@@ -69,6 +78,18 @@
     button:disabled {
       opacity: 0.5;
       cursor: not-allowed;
+    }
+
+    .tool-button {
+      padding: 7px 11px;
+      border-radius: 7px;
+      font-size: 14px;
+      line-height: 1;
+      min-width: 36px;
+    }
+
+    .tool-button.secondary {
+      background: #555;
     }
 
     .hint {
@@ -119,18 +140,137 @@
       flex: 0 0 auto;
     }
 
+    .page-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      padding: 10px;
+      margin-bottom: 12px;
+      border: 1px solid #e1e1e1;
+      border-radius: 10px;
+      background: #fafafa;
+    }
+
+    .control-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .control-title {
+      font-size: 13px;
+      color: #444;
+      font-weight: 600;
+      margin-right: 3px;
+    }
+
+    .control-value {
+      font-size: 13px;
+      color: #444;
+      min-width: 90px;
+    }
+
+    .checkbox-label {
+      display: inline-flex;
+      flex-direction: row;
+      align-items: center;
+      gap: 5px;
+      min-width: auto;
+      font-size: 13px;
+      color: #444;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .offset-grid {
+      display: inline-grid;
+      grid-template-columns: 36px 36px 36px;
+      grid-template-rows: 32px 32px 32px;
+      gap: 3px;
+      align-items: center;
+      justify-items: center;
+    }
+
+    .offset-grid .up {
+      grid-column: 2;
+      grid-row: 1;
+    }
+
+    .offset-grid .left {
+      grid-column: 1;
+      grid-row: 2;
+    }
+
+    .offset-grid .reset {
+      grid-column: 2;
+      grid-row: 2;
+      font-size: 12px;
+    }
+
+    .offset-grid .right {
+      grid-column: 3;
+      grid-row: 2;
+    }
+
+    .offset-grid .down {
+      grid-column: 2;
+      grid-row: 3;
+    }
+
+    .page-help {
+      font-size: 12px;
+      color: #666;
+      margin-bottom: 10px;
+    }
+
     .canvas-wrap {
       overflow: auto;
       border: 1px solid #ddd;
       background: #eee;
       max-height: 80vh;
+      position: relative;
+    }
+
+    .canvas-stage {
+      position: relative;
+      background: white;
+      min-width: 1px;
+      min-height: 1px;
     }
 
     canvas {
       display: block;
-      max-width: 100%;
-      height: auto;
       background: white;
+    }
+
+    .diff-canvas {
+      position: absolute;
+      max-width: none;
+      height: auto;
+      cursor: grab;
+      user-select: none;
+      touch-action: none;
+      background: white;
+    }
+
+    .diff-canvas.dragging {
+      cursor: grabbing;
+    }
+
+    .tile-loading {
+      position: absolute;
+      left: 12px;
+      top: 12px;
+      z-index: 2;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.9);
+      border: 1px solid #ddd;
+      font-size: 12px;
+      color: #555;
+      pointer-events: none;
     }
 
     .error {
@@ -190,7 +330,7 @@
   <div class="row">
     <label>
       <span>
-        <span data-i18n="sensitivityLabel">Чувствительность</span>:
+        <span data-i18n="sensitivityLabel">Начальный порог отличия</span>:
         <span id="thresholdValue">35</span>
       </span>
       <input id="threshold" type="range" min="1" max="150" value="35" />
@@ -198,7 +338,7 @@
 
     <label>
       <span>
-        <span data-i18n="scaleLabel">Масштаб рендера</span>:
+        <span data-i18n="scaleLabel">Начальное качество рендера</span>:
         <span id="scaleValue">1.5</span>x
       </span>
       <input id="scale" type="range" min="0.8" max="3" step="0.1" value="1.5" />
@@ -230,8 +370,22 @@
 <script type="module">
   import * as pdfjsLib from "./pdf.mjs";
 
-  pdfjsLib.GlobalWorkerOptions.workerSrc =
-    "./pdf.worker.mjs";
+  pdfjsLib.GlobalWorkerOptions.workerSrc = "./pdf.worker.mjs";
+
+  const QUALITY_DEBOUNCE_MS = 650;
+  const THRESHOLD_DEBOUNCE_MS = 450;
+  const TILE_RENDER_DEBOUNCE_MS = 120;
+  const TILE_MARGIN_LOGICAL = 160;
+
+  const MIN_RENDER_SCALE = 0.5;
+  const MAX_RENDER_SCALE = 6;
+
+  const MIN_THRESHOLD = 1;
+  const MAX_THRESHOLD = 150;
+  const THRESHOLD_STEP = 5;
+
+  const MAX_TILE_SIDE = 9000;
+  const MAX_TILE_PIXELS = 10_000_000;
 
   const translations = {
     ru: {
@@ -245,18 +399,24 @@
       modeCustom: "Указать страницы вручную",
       pagesLabel: "Страницы",
       mappingPlaceholder: "Например: 1:1, 2:5, 3:6",
-      sensitivityLabel: "Чувствительность",
-      scaleLabel: "Масштаб рендера",
+      sensitivityLabel: "Начальный порог отличия",
+      scaleLabel: "Начальное качество рендера",
       colorOnlyA: "Цвет только в первом PDF",
       colorOnlyB: "Цвет только во втором PDF",
       compareButton: "Сравнить",
       clearButton: "Очистить результат",
       hintHtml:
-        'Ручной формат: <code>1:1, 2:5, 3:6</code>. Это значит: страница 1 первого PDF против страницы 1 второго, страница 2 против страницы 5 и так далее.',
+        'Ручной формат: <code>1:1, 2:5, 3:6</code>. Это значит: страница 1 первого PDF против страницы 1 второго, страница 2 против страницы 5 и так далее. Начальные порог и качество применяются к новым результатам, а дальше настраиваются отдельно для каждой страницы.',
 
       loadingPdfs: "Загружаю PDF...",
-      comparingPages: "Сравниваю {current} из {total}: страница {pageA} ↔ {pageB}",
-      done: "Готово. Сравнено страниц: {count}.",
+      preparingPages: "Подготавливаю {current} из {total}: страница {pageA} ↔ {pageB}",
+      done: "Готово. Страниц: {count}.",
+      recalculating: "Пересчитываю видимые области...",
+      renderingQuality: "Качество страницы {pageA} ↔ {pageB}: {scale}x. Рендерится только видимая область.",
+      scheduledQuality: "Качество страницы {pageA} ↔ {pageB}: {current}x → {pending}x. Рендер начнётся после паузы.",
+      scheduledThreshold: "Порог страницы {pageA} ↔ {pageB}: {current} → {pending}. Пересчёт начнётся после паузы.",
+      applyingThreshold: "Пересчитываю порог страницы {pageA} ↔ {pageB}: {threshold}.",
+      tileLoading: "Рендер видимой области...",
 
       selectBothPdfs: "Выберите оба PDF-файла.",
       noPages: "Нет страниц для сравнения.",
@@ -269,10 +429,38 @@
       secondPdfGenitive: "второго PDF",
 
       pageTitle: "Страница {pageA} ↔ {pageB}",
+      visibleAreaStats: "Статистика для текущей видимой области",
       totalDiffs: "Всего отличий: {changedPixels} из {totalPixels} ({changedPercent}%)",
       onlyFirst: "Только в первом PDF: {pixels} пикселей",
       onlySecond: "Только во втором PDF: {pixels} пикселей",
-      modifiedBoth: "Изменено в обоих: {pixels} пикселей"
+      modifiedBoth: "Изменено в обоих: {pixels} пикселей",
+
+      layersControls: "Слои",
+      showFirstLayer: "Первый PDF",
+      showSecondLayer: "Второй PDF",
+      showDiffLayer: "Diff",
+      thresholdControls: "Порог",
+      thresholdDown: "Уменьшить порог",
+      thresholdUp: "Увеличить порог",
+      thresholdReset: "Сбросить порог",
+      viewControls: "Просмотр",
+      zoomOut: "Уменьшить",
+      zoomIn: "Увеличить",
+      zoomReset: "Сбросить масштаб",
+      qualityControls: "Качество",
+      qualityDown: "Уменьшить качество",
+      qualityUp: "Увеличить качество",
+      qualityReset: "Сбросить качество",
+      offsetControls: "Смещение второго PDF",
+      offsetX: "X",
+      offsetY: "Y",
+      resetOffset: "Сброс",
+      moveUp: "Вверх",
+      moveDown: "Вниз",
+      moveLeft: "Влево",
+      moveRight: "Вправо",
+      pageHelp:
+        "Порог и качество настраиваются отдельно для этой страницы. Порог можно нажать несколько раз подряд — пересчёт применится после паузы. При высоком качестве рендерится только текущая видимая область. Скролльте к нужному месту, включайте/выключайте слои и двигайте второй PDF мышью или стрелками. Shift + стрелка = шаг 10 px."
     },
 
     en: {
@@ -286,18 +474,24 @@
       modeCustom: "Custom page mapping",
       pagesLabel: "Pages",
       mappingPlaceholder: "Example: 1:1, 2:5, 3:6",
-      sensitivityLabel: "Sensitivity",
-      scaleLabel: "Render scale",
+      sensitivityLabel: "Initial diff threshold",
+      scaleLabel: "Initial render quality",
       colorOnlyA: "Color for first PDF only",
       colorOnlyB: "Color for second PDF only",
       compareButton: "Compare",
       clearButton: "Clear results",
       hintHtml:
-        'Custom format: <code>1:1, 2:5, 3:6</code>. This means: page 1 of the first PDF against page 1 of the second PDF, page 2 against page 5, and so on.',
+        'Custom format: <code>1:1, 2:5, 3:6</code>. This means: page 1 of the first PDF against page 1 of the second PDF, page 2 against page 5, and so on. Initial threshold and quality are used for new results, then each page can be adjusted separately.',
 
       loadingPdfs: "Loading PDFs...",
-      comparingPages: "Comparing {current} of {total}: page {pageA} ↔ {pageB}",
-      done: "Done. Compared pages: {count}.",
+      preparingPages: "Preparing {current} of {total}: page {pageA} ↔ {pageB}",
+      done: "Done. Pages: {count}.",
+      recalculating: "Recalculating visible areas...",
+      renderingQuality: "Page {pageA} ↔ {pageB} quality: {scale}x. Only the visible area is rendered.",
+      scheduledQuality: "Page {pageA} ↔ {pageB} quality: {current}x → {pending}x. Rendering will start after a short pause.",
+      scheduledThreshold: "Page {pageA} ↔ {pageB} threshold: {current} → {pending}. Recalculation will start after a short pause.",
+      applyingThreshold: "Recalculating page {pageA} ↔ {pageB} threshold: {threshold}.",
+      tileLoading: "Rendering visible area...",
 
       selectBothPdfs: "Select both PDF files.",
       noPages: "No pages to compare.",
@@ -310,10 +504,38 @@
       secondPdfGenitive: "second PDF",
 
       pageTitle: "Page {pageA} ↔ {pageB}",
+      visibleAreaStats: "Statistics for the current visible area",
       totalDiffs: "Total differences: {changedPixels} of {totalPixels} ({changedPercent}%)",
       onlyFirst: "Only in first PDF: {pixels} pixels",
       onlySecond: "Only in second PDF: {pixels} pixels",
-      modifiedBoth: "Modified in both: {pixels} pixels"
+      modifiedBoth: "Modified in both: {pixels} pixels",
+
+      layersControls: "Layers",
+      showFirstLayer: "First PDF",
+      showSecondLayer: "Second PDF",
+      showDiffLayer: "Diff",
+      thresholdControls: "Threshold",
+      thresholdDown: "Decrease threshold",
+      thresholdUp: "Increase threshold",
+      thresholdReset: "Reset threshold",
+      viewControls: "View",
+      zoomOut: "Zoom out",
+      zoomIn: "Zoom in",
+      zoomReset: "Reset zoom",
+      qualityControls: "Quality",
+      qualityDown: "Decrease quality",
+      qualityUp: "Increase quality",
+      qualityReset: "Reset quality",
+      offsetControls: "Second PDF offset",
+      offsetX: "X",
+      offsetY: "Y",
+      resetOffset: "Reset",
+      moveUp: "Up",
+      moveDown: "Down",
+      moveLeft: "Left",
+      moveRight: "Right",
+      pageHelp:
+        "Threshold and quality are adjusted separately for this page. You can click threshold several times in a row — recalculation is applied after a short pause. At high quality, only the current visible area is rendered. Scroll to the area you need, toggle layers, and move the second PDF with the mouse or arrow buttons. Shift + arrow = 10 px step."
     }
   };
 
@@ -344,6 +566,9 @@
 
   let currentStatus = null;
   let pageResults = [];
+  let refreshTimer = null;
+  let currentPdfA = null;
+  let currentPdfB = null;
 
   languageSelect.addEventListener("change", () => {
     applyTranslations();
@@ -363,16 +588,25 @@
     scaleValue.textContent = scaleInput.value;
   });
 
+  colorOnlyAInput.addEventListener("input", scheduleRefreshExistingTiles);
+  colorOnlyBInput.addEventListener("input", scheduleRefreshExistingTiles);
+
   clearBtn.addEventListener("click", () => {
+    clearAllTimers();
+
     pageResults = [];
     resultEl.innerHTML = "";
     currentStatus = null;
+    currentPdfA = null;
+    currentPdfB = null;
     statusEl.className = "status";
     statusEl.textContent = "";
   });
 
   compareBtn.addEventListener("click", async () => {
     try {
+      clearAllTimers();
+
       pageResults = [];
       resultEl.innerHTML = "";
       currentStatus = null;
@@ -385,48 +619,84 @@
       compareBtn.disabled = true;
       showStatus("loadingPdfs");
 
-      const pdfA = await loadPdf(pdfAInput.files[0]);
-      const pdfB = await loadPdf(pdfBInput.files[0]);
+      currentPdfA = await loadPdf(pdfAInput.files[0]);
+      currentPdfB = await loadPdf(pdfBInput.files[0]);
 
-      const pairs = getPagePairs(pdfA, pdfB);
+      const pairs = getPagePairs(currentPdfA, currentPdfB);
 
       if (!pairs.length) {
         throw new I18nError("noPages");
       }
 
+      const initialRenderScale = Number(scaleInput.value);
+      const initialThreshold = clampThreshold(Number(thresholdInput.value));
+
       for (let i = 0; i < pairs.length; i++) {
         const [pageA, pageB] = pairs[i];
 
-        showStatus("comparingPages", {
+        showStatus("preparingPages", {
           current: i + 1,
           total: pairs.length,
           pageA,
           pageB
         });
 
-        validatePageNumber(pageA, pdfA.numPages, "firstPdfGenitive");
-        validatePageNumber(pageB, pdfB.numPages, "secondPdfGenitive");
+        validatePageNumber(pageA, currentPdfA.numPages, "firstPdfGenitive");
+        validatePageNumber(pageB, currentPdfB.numPages, "secondPdfGenitive");
 
-        const canvasA = await renderPage(pdfA, pageA);
-        const canvasB = await renderPage(pdfB, pageB);
+        const [sizeA, sizeB] = await Promise.all([
+          getPageSizeAtScale(currentPdfA, pageA, initialRenderScale),
+          getPageSizeAtScale(currentPdfB, pageB, initialRenderScale)
+        ]);
 
-        const diffResult = makeOverlayDiff(canvasA, canvasB);
-
-        addPageResult({
+        const result = {
           pageA,
           pageB,
-          diffCanvas: diffResult.canvas,
-          changedPixels: diffResult.changedPixels,
-          onlyAPixels: diffResult.onlyAPixels,
-          onlyBPixels: diffResult.onlyBPixels,
-          modifiedPixels: diffResult.modifiedPixels,
-          totalPixels: diffResult.totalPixels,
-          changedPercent: diffResult.changedPercent,
-          onlyAColor: diffResult.onlyAColor,
-          onlyBColor: diffResult.onlyBColor,
-          modifiedColor: diffResult.modifiedColor
-        });
 
+          baseRenderScale: initialRenderScale,
+          renderScale: initialRenderScale,
+          pendingRenderScale: initialRenderScale,
+          qualityApplyTimer: null,
+
+          baseThreshold: initialThreshold,
+          threshold: initialThreshold,
+          pendingThreshold: initialThreshold,
+          thresholdApplyTimer: null,
+
+          widthA: sizeA.width,
+          heightA: sizeA.height,
+          widthB: sizeB.width,
+          heightB: sizeB.height,
+          logicalWidth: Math.max(sizeA.width, sizeB.width),
+          logicalHeight: Math.max(sizeA.height, sizeB.height),
+
+          offsetX: 0,
+          offsetY: 0,
+          zoom: 1,
+
+          showFirst: false,
+          showSecond: true,
+          showDiff: true,
+
+          tileRenderTimer: null,
+          tileRenderVersion: 0,
+          isRenderingTile: false,
+
+          changedPixels: 0,
+          onlyAPixels: 0,
+          onlyBPixels: 0,
+          modifiedPixels: 0,
+          totalPixels: 0,
+          changedPercent: 0,
+
+          onlyAColor: colorOnlyAInput.value,
+          onlyBColor: colorOnlyBInput.value,
+          modifiedColor: "#000000",
+
+          dom: null
+        };
+
+        addPageResult(result);
         await sleep(20);
       }
 
@@ -470,6 +740,10 @@
     return value.toLocaleString(getLocale());
   }
 
+  function formatScale(value) {
+    return Number(value).toFixed(1).replace(/\.0$/, "");
+  }
+
   function applyTranslations() {
     const lang = getCurrentLanguage();
 
@@ -509,24 +783,38 @@
     }).promise;
   }
 
-  async function renderPage(pdf, pageNumber) {
-    const scale = Number(scaleInput.value);
+  async function getPageSizeAtScale(pdf, pageNumber, scale) {
     const page = await pdf.getPage(pageNumber);
     const viewport = page.getViewport({ scale });
+
+    return {
+      width: Math.ceil(viewport.width),
+      height: Math.ceil(viewport.height)
+    };
+  }
+
+  async function renderPageTile(pdf, pageNumber, renderScale, sourceX, sourceY, tileWidth, tileHeight) {
+    const page = await pdf.getPage(pageNumber);
+    const viewport = page.getViewport({ scale: renderScale });
 
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
 
-    canvas.width = Math.floor(viewport.width);
-    canvas.height = Math.floor(viewport.height);
+    canvas.width = Math.max(1, Math.ceil(tileWidth));
+    canvas.height = Math.max(1, Math.ceil(tileHeight));
 
     ctx.fillStyle = "white";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.save();
+    ctx.translate(-sourceX, -sourceY);
 
     await page.render({
       canvasContext: ctx,
       viewport
     }).promise;
+
+    ctx.restore();
 
     return canvas;
   }
@@ -584,9 +872,701 @@
     }
   }
 
-  function makeOverlayDiff(canvasA, canvasB) {
-    const threshold = Number(thresholdInput.value);
+  function clearAllTimers() {
+    window.clearTimeout(refreshTimer);
 
+    for (const result of pageResults) {
+      clearPendingQualityTimer(result);
+      clearPendingThresholdTimer(result);
+      clearTileRenderTimer(result);
+    }
+  }
+
+  function scheduleRefreshExistingTiles() {
+    if (!pageResults.length) {
+      return;
+    }
+
+    window.clearTimeout(refreshTimer);
+
+    refreshTimer = window.setTimeout(() => {
+      showStatus("recalculating");
+
+      for (const result of pageResults) {
+        scheduleTileRender(result, 0);
+      }
+
+      showStatus("done", { count: pageResults.length });
+    }, 200);
+  }
+
+  function addPageResult(result) {
+    pageResults.push(result);
+    resultEl.appendChild(createPageResultElement(result));
+    scheduleTileRender(result, 0);
+  }
+
+  function renderResults() {
+    resultEl.innerHTML = "";
+
+    for (const result of pageResults) {
+      resultEl.appendChild(createPageResultElement(result));
+      scheduleTileRender(result, 0);
+    }
+  }
+
+  function createPageResultElement(result) {
+    const block = document.createElement("div");
+    block.className = "page-result";
+
+    const title = document.createElement("div");
+    title.className = "page-title";
+    title.textContent = t("pageTitle", {
+      pageA: result.pageA,
+      pageB: result.pageB
+    });
+
+    const stats = document.createElement("div");
+    stats.className = "stats";
+
+    const controls = createPageControls(result, stats);
+
+    const pageHelp = document.createElement("div");
+    pageHelp.className = "page-help";
+    pageHelp.textContent = t("pageHelp");
+
+    const canvasWrap = document.createElement("div");
+    canvasWrap.className = "canvas-wrap";
+
+    const stage = document.createElement("div");
+    stage.className = "canvas-stage";
+
+    const visibleCanvas = document.createElement("canvas");
+    visibleCanvas.className = "diff-canvas";
+
+    const loadingBadge = document.createElement("div");
+    loadingBadge.className = "tile-loading";
+    loadingBadge.textContent = t("tileLoading");
+    loadingBadge.style.display = "none";
+
+    stage.appendChild(visibleCanvas);
+    canvasWrap.appendChild(stage);
+    canvasWrap.appendChild(loadingBadge);
+
+    result.dom = {
+      block,
+      stats,
+      controls,
+      canvasWrap,
+      stage,
+      visibleCanvas,
+      loadingBadge
+    };
+
+    updateStageSize(result);
+    attachDragHandlers(canvasWrap, visibleCanvas, result);
+
+    canvasWrap.addEventListener("scroll", () => {
+      scheduleTileRender(result, TILE_RENDER_DEBOUNCE_MS);
+    });
+
+    populateStats(stats, result);
+
+    block.appendChild(title);
+    block.appendChild(stats);
+    block.appendChild(controls);
+    block.appendChild(pageHelp);
+    block.appendChild(canvasWrap);
+
+    return block;
+  }
+
+  function createPageControls(result) {
+    const controls = document.createElement("div");
+    controls.className = "page-controls";
+
+    const layersGroup = document.createElement("div");
+    layersGroup.className = "control-group";
+
+    const layersTitle = document.createElement("span");
+    layersTitle.className = "control-title";
+    layersTitle.textContent = `${t("layersControls")}:`;
+
+    const showFirstInput = createCheckbox(result.showFirst, t("showFirstLayer"));
+    const showSecondInput = createCheckbox(result.showSecond, t("showSecondLayer"));
+    const showDiffInput = createCheckbox(result.showDiff, t("showDiffLayer"));
+
+    showFirstInput.input.addEventListener("change", () => {
+      result.showFirst = showFirstInput.input.checked;
+      scheduleTileRender(result, 0);
+    });
+
+    showSecondInput.input.addEventListener("change", () => {
+      result.showSecond = showSecondInput.input.checked;
+      scheduleTileRender(result, 0);
+    });
+
+    showDiffInput.input.addEventListener("change", () => {
+      result.showDiff = showDiffInput.input.checked;
+      scheduleTileRender(result, 0);
+    });
+
+    layersGroup.appendChild(layersTitle);
+    layersGroup.appendChild(showFirstInput.label);
+    layersGroup.appendChild(showSecondInput.label);
+    layersGroup.appendChild(showDiffInput.label);
+
+    const thresholdGroup = document.createElement("div");
+    thresholdGroup.className = "control-group";
+
+    const thresholdTitle = document.createElement("span");
+    thresholdTitle.className = "control-title";
+    thresholdTitle.textContent = `${t("thresholdControls")}:`;
+
+    const thresholdDownButton = createSmallButton("−", t("thresholdDown"));
+    const thresholdUpButton = createSmallButton("+", t("thresholdUp"));
+    const thresholdResetButton = createSmallButton("base", t("thresholdReset"), true);
+
+    const pageThresholdValue = document.createElement("span");
+    pageThresholdValue.className = "control-value";
+    pageThresholdValue.textContent = String(result.threshold);
+
+    thresholdDownButton.addEventListener("click", () => {
+      schedulePageThresholdChange(
+        result,
+        getPendingThreshold(result) - THRESHOLD_STEP
+      );
+    });
+
+    thresholdUpButton.addEventListener("click", () => {
+      schedulePageThresholdChange(
+        result,
+        getPendingThreshold(result) + THRESHOLD_STEP
+      );
+    });
+
+    thresholdResetButton.addEventListener("click", () => {
+      schedulePageThresholdChange(result, result.baseThreshold);
+    });
+
+    thresholdGroup.appendChild(thresholdTitle);
+    thresholdGroup.appendChild(thresholdDownButton);
+    thresholdGroup.appendChild(thresholdUpButton);
+    thresholdGroup.appendChild(thresholdResetButton);
+    thresholdGroup.appendChild(pageThresholdValue);
+
+    const zoomGroup = document.createElement("div");
+    zoomGroup.className = "control-group";
+
+    const zoomTitle = document.createElement("span");
+    zoomTitle.className = "control-title";
+    zoomTitle.textContent = `${t("viewControls")}:`;
+
+    const zoomOutButton = createSmallButton("−", t("zoomOut"));
+    const zoomInButton = createSmallButton("+", t("zoomIn"));
+    const zoomResetButton = createSmallButton("100%", t("zoomReset"), true);
+
+    const zoomValue = document.createElement("span");
+    zoomValue.className = "control-value";
+    zoomValue.textContent = `${Math.round(result.zoom * 100)}%`;
+
+    zoomOutButton.addEventListener("click", () => {
+      changeZoom(result, result.zoom - 0.25);
+    });
+
+    zoomInButton.addEventListener("click", () => {
+      changeZoom(result, result.zoom + 0.25);
+    });
+
+    zoomResetButton.addEventListener("click", () => {
+      changeZoom(result, 1);
+    });
+
+    zoomGroup.appendChild(zoomTitle);
+    zoomGroup.appendChild(zoomOutButton);
+    zoomGroup.appendChild(zoomInButton);
+    zoomGroup.appendChild(zoomResetButton);
+    zoomGroup.appendChild(zoomValue);
+
+    const qualityGroup = document.createElement("div");
+    qualityGroup.className = "control-group";
+
+    const qualityTitle = document.createElement("span");
+    qualityTitle.className = "control-title";
+    qualityTitle.textContent = `${t("qualityControls")}:`;
+
+    const qualityDownButton = createSmallButton("−", t("qualityDown"));
+    const qualityUpButton = createSmallButton("+", t("qualityUp"));
+    const qualityResetButton = createSmallButton("base", t("qualityReset"), true);
+
+    const qualityValue = document.createElement("span");
+    qualityValue.className = "control-value";
+    qualityValue.textContent = `${formatScale(result.renderScale)}x`;
+
+    qualityDownButton.addEventListener("click", () => {
+      schedulePageQualityChange(
+        result,
+        getPendingRenderScale(result) - 0.5
+      );
+    });
+
+    qualityUpButton.addEventListener("click", () => {
+      schedulePageQualityChange(
+        result,
+        getPendingRenderScale(result) + 0.5
+      );
+    });
+
+    qualityResetButton.addEventListener("click", () => {
+      schedulePageQualityChange(
+        result,
+        result.baseRenderScale
+      );
+    });
+
+    qualityGroup.appendChild(qualityTitle);
+    qualityGroup.appendChild(qualityDownButton);
+    qualityGroup.appendChild(qualityUpButton);
+    qualityGroup.appendChild(qualityResetButton);
+    qualityGroup.appendChild(qualityValue);
+
+    const offsetGroup = document.createElement("div");
+    offsetGroup.className = "control-group";
+
+    const offsetTitle = document.createElement("span");
+    offsetTitle.className = "control-title";
+    offsetTitle.textContent = `${t("offsetControls")}:`;
+
+    const offsetXLabel = document.createElement("label");
+    offsetXLabel.style.flexDirection = "row";
+    offsetXLabel.style.alignItems = "center";
+    offsetXLabel.style.minWidth = "auto";
+    offsetXLabel.innerHTML = `<span>${t("offsetX")}</span>`;
+
+    const offsetXInput = document.createElement("input");
+    offsetXInput.type = "number";
+    offsetXInput.step = "1";
+    offsetXInput.value = String(result.offsetX);
+
+    const offsetYLabel = document.createElement("label");
+    offsetYLabel.style.flexDirection = "row";
+    offsetYLabel.style.alignItems = "center";
+    offsetYLabel.style.minWidth = "auto";
+    offsetYLabel.innerHTML = `<span>${t("offsetY")}</span>`;
+
+    const offsetYInput = document.createElement("input");
+    offsetYInput.type = "number";
+    offsetYInput.step = "1";
+    offsetYInput.value = String(result.offsetY);
+
+    offsetXLabel.appendChild(offsetXInput);
+    offsetYLabel.appendChild(offsetYInput);
+
+    const arrowGrid = document.createElement("div");
+    arrowGrid.className = "offset-grid";
+
+    const upButton = createSmallButton("↑", t("moveUp"));
+    upButton.classList.add("up");
+
+    const leftButton = createSmallButton("←", t("moveLeft"));
+    leftButton.classList.add("left");
+
+    const resetOffsetButton = createSmallButton("0", t("resetOffset"), true);
+    resetOffsetButton.classList.add("reset");
+
+    const rightButton = createSmallButton("→", t("moveRight"));
+    rightButton.classList.add("right");
+
+    const downButton = createSmallButton("↓", t("moveDown"));
+    downButton.classList.add("down");
+
+    arrowGrid.appendChild(upButton);
+    arrowGrid.appendChild(leftButton);
+    arrowGrid.appendChild(resetOffsetButton);
+    arrowGrid.appendChild(rightButton);
+    arrowGrid.appendChild(downButton);
+
+    const applyOffsetAndRedraw = () => {
+      const x = Number(offsetXInput.value);
+      const y = Number(offsetYInput.value);
+
+      result.offsetX = Number.isFinite(x) ? Math.round(x) : 0;
+      result.offsetY = Number.isFinite(y) ? Math.round(y) : 0;
+
+      scheduleTileRender(result, 0);
+      updateControlValues(result);
+    };
+
+    const moveOffset = (dx, dy) => {
+      result.offsetX += dx;
+      result.offsetY += dy;
+      offsetXInput.value = String(result.offsetX);
+      offsetYInput.value = String(result.offsetY);
+      scheduleTileRender(result, 0);
+      updateControlValues(result);
+    };
+
+    offsetXInput.addEventListener("change", applyOffsetAndRedraw);
+    offsetYInput.addEventListener("change", applyOffsetAndRedraw);
+
+    upButton.addEventListener("click", (event) => {
+      const step = event.shiftKey ? 10 : 1;
+      moveOffset(0, -step);
+    });
+
+    downButton.addEventListener("click", (event) => {
+      const step = event.shiftKey ? 10 : 1;
+      moveOffset(0, step);
+    });
+
+    leftButton.addEventListener("click", (event) => {
+      const step = event.shiftKey ? 10 : 1;
+      moveOffset(-step, 0);
+    });
+
+    rightButton.addEventListener("click", (event) => {
+      const step = event.shiftKey ? 10 : 1;
+      moveOffset(step, 0);
+    });
+
+    resetOffsetButton.addEventListener("click", () => {
+      result.offsetX = 0;
+      result.offsetY = 0;
+      offsetXInput.value = "0";
+      offsetYInput.value = "0";
+      scheduleTileRender(result, 0);
+      updateControlValues(result);
+    });
+
+    offsetGroup.appendChild(offsetTitle);
+    offsetGroup.appendChild(offsetXLabel);
+    offsetGroup.appendChild(offsetYLabel);
+    offsetGroup.appendChild(arrowGrid);
+
+    controls.appendChild(thresholdGroup);
+    controls.appendChild(zoomGroup);
+    controls.appendChild(qualityGroup);
+    controls.appendChild(offsetGroup);
+    controls.appendChild(layersGroup);
+
+    controls._pdfDiffRefs = {
+      zoomValue,
+      qualityValue,
+      pageThresholdValue,
+      offsetXInput,
+      offsetYInput,
+      showFirstInput: showFirstInput.input,
+      showSecondInput: showSecondInput.input,
+      showDiffInput: showDiffInput.input
+    };
+
+    return controls;
+  }
+
+  function createCheckbox(checked, text) {
+    const label = document.createElement("label");
+    label.className = "checkbox-label";
+
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = checked;
+
+    const span = document.createElement("span");
+    span.textContent = text;
+
+    label.appendChild(input);
+    label.appendChild(span);
+
+    return { label, input };
+  }
+
+  function createSmallButton(text, title, secondary = false) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = secondary ? "tool-button secondary" : "tool-button";
+    button.textContent = text;
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    return button;
+  }
+
+  function changeZoom(result, requestedZoom) {
+    if (!result.dom) {
+      return;
+    }
+
+    const canvasWrap = result.dom.canvasWrap;
+    const center = captureScrollCenter(canvasWrap);
+
+    result.zoom = clampZoom(requestedZoom);
+
+    updateStageSize(result);
+    updateControlValues(result);
+    restoreScrollCenter(canvasWrap, center);
+    scheduleTileRender(result, 0);
+  }
+
+  function updateStageSize(result) {
+    if (!result.dom?.stage) {
+      return;
+    }
+
+    result.dom.stage.style.width = `${result.logicalWidth * result.zoom}px`;
+    result.dom.stage.style.height = `${result.logicalHeight * result.zoom}px`;
+  }
+
+  function getPendingRenderScale(result) {
+    return Number.isFinite(result.pendingRenderScale)
+      ? result.pendingRenderScale
+      : result.renderScale;
+  }
+
+  function getPendingThreshold(result) {
+    return Number.isFinite(result.pendingThreshold)
+      ? result.pendingThreshold
+      : result.threshold;
+  }
+
+  function clearPendingQualityTimer(result) {
+    if (result.qualityApplyTimer) {
+      window.clearTimeout(result.qualityApplyTimer);
+      result.qualityApplyTimer = null;
+    }
+  }
+
+  function clearPendingThresholdTimer(result) {
+    if (result.thresholdApplyTimer) {
+      window.clearTimeout(result.thresholdApplyTimer);
+      result.thresholdApplyTimer = null;
+    }
+  }
+
+  function clearTileRenderTimer(result) {
+    if (result.tileRenderTimer) {
+      window.clearTimeout(result.tileRenderTimer);
+      result.tileRenderTimer = null;
+    }
+  }
+
+  function schedulePageQualityChange(result, requestedScale) {
+    const newScale = clampRenderScale(requestedScale);
+
+    result.pendingRenderScale = newScale;
+    updateControlValues(result);
+
+    showStatus("scheduledQuality", {
+      pageA: result.pageA,
+      pageB: result.pageB,
+      current: formatScale(result.renderScale),
+      pending: formatScale(result.pendingRenderScale)
+    });
+
+    clearPendingQualityTimer(result);
+
+    result.qualityApplyTimer = window.setTimeout(() => {
+      result.qualityApplyTimer = null;
+
+      if (Math.abs(result.pendingRenderScale - result.renderScale) < 0.001) {
+        updateControlValues(result);
+        return;
+      }
+
+      result.renderScale = result.pendingRenderScale;
+
+      showStatus("renderingQuality", {
+        pageA: result.pageA,
+        pageB: result.pageB,
+        scale: formatScale(result.renderScale)
+      });
+
+      updateControlValues(result);
+      scheduleTileRender(result, 0);
+    }, QUALITY_DEBOUNCE_MS);
+  }
+
+  function schedulePageThresholdChange(result, requestedThreshold) {
+    const newThreshold = clampThreshold(requestedThreshold);
+
+    result.pendingThreshold = newThreshold;
+    updateControlValues(result);
+
+    showStatus("scheduledThreshold", {
+      pageA: result.pageA,
+      pageB: result.pageB,
+      current: result.threshold,
+      pending: result.pendingThreshold
+    });
+
+    clearPendingThresholdTimer(result);
+
+    result.thresholdApplyTimer = window.setTimeout(() => {
+      result.thresholdApplyTimer = null;
+
+      if (Math.abs(result.pendingThreshold - result.threshold) < 0.001) {
+        updateControlValues(result);
+        return;
+      }
+
+      result.threshold = result.pendingThreshold;
+
+      showStatus("applyingThreshold", {
+        pageA: result.pageA,
+        pageB: result.pageB,
+        threshold: result.threshold
+      });
+
+      updateControlValues(result);
+      scheduleTileRender(result, 0);
+    }, THRESHOLD_DEBOUNCE_MS);
+  }
+
+  function scheduleTileRender(result, delay = TILE_RENDER_DEBOUNCE_MS) {
+    if (!result.dom || !currentPdfA || !currentPdfB) {
+      return;
+    }
+
+    clearTileRenderTimer(result);
+
+    result.tileRenderTimer = window.setTimeout(() => {
+      result.tileRenderTimer = null;
+      renderVisibleTile(result);
+    }, delay);
+  }
+
+  async function renderVisibleTile(result) {
+    if (!result.dom || !currentPdfA || !currentPdfB) {
+      return;
+    }
+
+    const version = ++result.tileRenderVersion;
+
+    const {
+      canvasWrap,
+      visibleCanvas,
+      loadingBadge,
+      stats
+    } = result.dom;
+
+    const tile = getVisibleTileLogicalRect(result);
+
+    if (tile.width <= 0 || tile.height <= 0) {
+      return;
+    }
+
+    const effectiveScale = getSafeScaleForTile(result, tile.width, tile.height, result.renderScale);
+    const ratio = effectiveScale / result.baseRenderScale;
+
+    const tilePixelWidth = Math.max(1, Math.ceil(tile.width * ratio));
+    const tilePixelHeight = Math.max(1, Math.ceil(tile.height * ratio));
+
+    const sourceXA = tile.x * ratio;
+    const sourceYA = tile.y * ratio;
+
+    const sourceXB = (tile.x - result.offsetX) * ratio;
+    const sourceYB = (tile.y - result.offsetY) * ratio;
+
+    result.isRenderingTile = true;
+    loadingBadge.style.display = "block";
+    loadingBadge.textContent = t("tileLoading");
+
+    try {
+      const [tileA, tileB] = await Promise.all([
+        renderPageTile(currentPdfA, result.pageA, effectiveScale, sourceXA, sourceYA, tilePixelWidth, tilePixelHeight),
+        renderPageTile(currentPdfB, result.pageB, effectiveScale, sourceXB, sourceYB, tilePixelWidth, tilePixelHeight)
+      ]);
+
+      if (version !== result.tileRenderVersion) {
+        return;
+      }
+
+      const diff = makeDiffOverlay(tileA, tileB, result.threshold);
+
+      result.changedPixels = diff.changedPixels;
+      result.onlyAPixels = diff.onlyAPixels;
+      result.onlyBPixels = diff.onlyBPixels;
+      result.modifiedPixels = diff.modifiedPixels;
+      result.totalPixels = diff.totalPixels;
+      result.changedPercent = diff.changedPercent;
+      result.onlyAColor = diff.onlyAColor;
+      result.onlyBColor = diff.onlyBColor;
+      result.modifiedColor = diff.modifiedColor;
+
+      renderCompositeTileToCanvas(result, visibleCanvas, tile, tileA, tileB, diff.canvas);
+      populateStats(stats, result);
+      updateControlValues(result);
+
+      if (Math.abs(effectiveScale - result.renderScale) > 0.001) {
+        result.pendingRenderScale = effectiveScale;
+        result.renderScale = effectiveScale;
+        updateControlValues(result);
+      }
+    } catch (error) {
+      console.error(error);
+    } finally {
+      if (version === result.tileRenderVersion) {
+        result.isRenderingTile = false;
+        loadingBadge.style.display = "none";
+      }
+    }
+  }
+
+  function getVisibleTileLogicalRect(result) {
+    const wrap = result.dom.canvasWrap;
+
+    const logicalVisibleX = wrap.scrollLeft / result.zoom;
+    const logicalVisibleY = wrap.scrollTop / result.zoom;
+    const logicalVisibleWidth = wrap.clientWidth / result.zoom;
+    const logicalVisibleHeight = wrap.clientHeight / result.zoom;
+
+    const x = Math.max(0, Math.floor(logicalVisibleX - TILE_MARGIN_LOGICAL));
+    const y = Math.max(0, Math.floor(logicalVisibleY - TILE_MARGIN_LOGICAL));
+
+    const right = Math.min(
+      result.logicalWidth,
+      Math.ceil(logicalVisibleX + logicalVisibleWidth + TILE_MARGIN_LOGICAL)
+    );
+
+    const bottom = Math.min(
+      result.logicalHeight,
+      Math.ceil(logicalVisibleY + logicalVisibleHeight + TILE_MARGIN_LOGICAL)
+    );
+
+    return {
+      x,
+      y,
+      width: Math.max(1, right - x),
+      height: Math.max(1, bottom - y)
+    };
+  }
+
+  function getSafeScaleForTile(result, logicalTileWidth, logicalTileHeight, requestedScale) {
+    const requested = clampRenderScale(requestedScale);
+    const base = result.baseRenderScale;
+
+    const maxRatioByPixels = Math.sqrt(
+      MAX_TILE_PIXELS / Math.max(1, logicalTileWidth * logicalTileHeight)
+    );
+
+    const maxRatioBySide = Math.min(
+      MAX_TILE_SIDE / Math.max(1, logicalTileWidth),
+      MAX_TILE_SIDE / Math.max(1, logicalTileHeight)
+    );
+
+    const safeRatio = Math.min(
+      requested / base,
+      maxRatioByPixels,
+      maxRatioBySide
+    );
+
+    const safeScale = base * safeRatio;
+
+    return Math.max(
+      MIN_RENDER_SCALE,
+      Math.floor(Math.min(requested, safeScale, MAX_RENDER_SCALE) * 10) / 10
+    );
+  }
+
+  function makeDiffOverlay(canvasA, canvasB, threshold) {
     const onlyAColorHex = colorOnlyAInput.value;
     const onlyBColorHex = colorOnlyBInput.value;
 
@@ -649,7 +1629,7 @@
           changedPixels++;
         }
       } else {
-        setPixel(outImage.data, i, rB, gB, bB, 80);
+        setPixel(outImage.data, i, 255, 255, 255, 0);
       }
     }
 
@@ -669,6 +1649,57 @@
       onlyBColor: onlyBColorHex,
       modifiedColor: changedColorCss
     };
+  }
+
+  function renderCompositeTileToCanvas(result, visibleCanvas, tile, tileA, tileB, diffOverlayCanvas) {
+    const width = Math.max(tileA.width, tileB.width);
+    const height = Math.max(tileA.height, tileB.height);
+
+    visibleCanvas.width = width;
+    visibleCanvas.height = height;
+
+    const ctx = visibleCanvas.getContext("2d", { willReadFrequently: true });
+
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, width, height);
+
+    const bothPagesVisible = result.showFirst && result.showSecond;
+
+    if (result.showFirst) {
+      ctx.globalAlpha = bothPagesVisible ? 0.58 : 1;
+      ctx.drawImage(tileA, 0, 0);
+    }
+
+    if (result.showSecond) {
+      ctx.globalAlpha = bothPagesVisible ? 0.58 : 1;
+      ctx.drawImage(tileB, 0, 0);
+    }
+
+    ctx.globalAlpha = 1;
+
+    if (result.showDiff && diffOverlayCanvas) {
+      ctx.drawImage(diffOverlayCanvas, 0, 0);
+    }
+
+    visibleCanvas.style.left = `${tile.x * result.zoom}px`;
+    visibleCanvas.style.top = `${tile.y * result.zoom}px`;
+    visibleCanvas.style.width = `${tile.width * result.zoom}px`;
+    visibleCanvas.style.height = `${tile.height * result.zoom}px`;
+  }
+
+  function normalizeCanvas(sourceCanvas, width, height) {
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+    canvas.width = width;
+    canvas.height = height;
+
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(sourceCanvas, 0, 0);
+
+    return canvas;
   }
 
   function isBlankPixel(r, g, b) {
@@ -705,95 +1736,39 @@
     data[index + 3] = alpha;
   }
 
-  function normalizeCanvas(sourceCanvas, width, height) {
-    const canvas = document.createElement("canvas");
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  function populateStats(statsElement, result) {
+    statsElement.innerHTML = "";
 
-    canvas.width = width;
-    canvas.height = height;
+    statsElement.appendChild(createTextStatLine(t("visibleAreaStats")));
 
-    ctx.fillStyle = "white";
-    ctx.fillRect(0, 0, width, height);
-    ctx.drawImage(sourceCanvas, 0, 0);
-
-    return canvas;
-  }
-
-  function addPageResult(result) {
-    pageResults.push(result);
-    resultEl.appendChild(createPageResultElement(result));
-  }
-
-  function renderResults() {
-    resultEl.innerHTML = "";
-
-    for (const result of pageResults) {
-      resultEl.appendChild(createPageResultElement(result));
-    }
-  }
-
-  function createPageResultElement({
-    pageA,
-    pageB,
-    diffCanvas,
-    changedPixels,
-    onlyAPixels,
-    onlyBPixels,
-    modifiedPixels,
-    totalPixels,
-    changedPercent,
-    onlyAColor,
-    onlyBColor,
-    modifiedColor
-  }) {
-    const block = document.createElement("div");
-    block.className = "page-result";
-
-    const title = document.createElement("div");
-    title.className = "page-title";
-    title.textContent = t("pageTitle", { pageA, pageB });
-
-    const stats = document.createElement("div");
-    stats.className = "stats";
-
-    stats.appendChild(createTextStatLine(
+    statsElement.appendChild(createTextStatLine(
       t("totalDiffs", {
-        changedPixels: formatNumber(changedPixels),
-        totalPixels: formatNumber(totalPixels),
-        changedPercent: changedPercent.toFixed(3)
+        changedPixels: formatNumber(result.changedPixels),
+        totalPixels: formatNumber(result.totalPixels),
+        changedPercent: result.changedPercent.toFixed(3)
       })
     ));
 
-    stats.appendChild(createColorStatLine(
-      onlyAColor,
+    statsElement.appendChild(createColorStatLine(
+      result.onlyAColor,
       t("onlyFirst", {
-        pixels: formatNumber(onlyAPixels)
+        pixels: formatNumber(result.onlyAPixels)
       })
     ));
 
-    stats.appendChild(createColorStatLine(
-      onlyBColor,
+    statsElement.appendChild(createColorStatLine(
+      result.onlyBColor,
       t("onlySecond", {
-        pixels: formatNumber(onlyBPixels)
+        pixels: formatNumber(result.onlyBPixels)
       })
     ));
 
-    stats.appendChild(createColorStatLine(
-      modifiedColor,
+    statsElement.appendChild(createColorStatLine(
+      result.modifiedColor,
       t("modifiedBoth", {
-        pixels: formatNumber(modifiedPixels)
+        pixels: formatNumber(result.modifiedPixels)
       })
     ));
-
-    const canvasWrap = document.createElement("div");
-    canvasWrap.className = "canvas-wrap";
-    canvasWrap.appendChild(diffCanvas);
-
-    block.appendChild(title);
-    block.appendChild(stats);
-    block.appendChild(canvasWrap);
-
-    return block;
   }
 
   function createTextStatLine(text) {
@@ -818,6 +1793,153 @@
     line.appendChild(label);
 
     return line;
+  }
+
+  function updateControlValues(result) {
+    const refs = result.dom?.controls?._pdfDiffRefs;
+
+    if (!refs) {
+      return;
+    }
+
+    refs.zoomValue.textContent = `${Math.round(result.zoom * 100)}%`;
+    updatePendingQualityValue(result);
+    updatePendingThresholdValue(result);
+    refs.offsetXInput.value = String(result.offsetX);
+    refs.offsetYInput.value = String(result.offsetY);
+    refs.showFirstInput.checked = result.showFirst;
+    refs.showSecondInput.checked = result.showSecond;
+    refs.showDiffInput.checked = result.showDiff;
+  }
+
+  function updatePendingQualityValue(result) {
+    const refs = result.dom?.controls?._pdfDiffRefs;
+
+    if (!refs?.qualityValue) {
+      return;
+    }
+
+    const current = formatScale(result.renderScale);
+    const pending = formatScale(getPendingRenderScale(result));
+
+    if (Math.abs(getPendingRenderScale(result) - result.renderScale) < 0.001) {
+      refs.qualityValue.textContent = `${current}x`;
+    } else {
+      refs.qualityValue.textContent = `${current}x → ${pending}x`;
+    }
+  }
+
+  function updatePendingThresholdValue(result) {
+    const refs = result.dom?.controls?._pdfDiffRefs;
+
+    if (!refs?.pageThresholdValue) {
+      return;
+    }
+
+    const current = String(result.threshold);
+    const pending = String(getPendingThreshold(result));
+
+    if (Math.abs(getPendingThreshold(result) - result.threshold) < 0.001) {
+      refs.pageThresholdValue.textContent = current;
+    } else {
+      refs.pageThresholdValue.textContent = `${current} → ${pending}`;
+    }
+  }
+
+  function clampZoom(value) {
+    return Math.min(8, Math.max(0.25, value));
+  }
+
+  function clampRenderScale(value) {
+    return Math.min(
+      MAX_RENDER_SCALE,
+      Math.max(MIN_RENDER_SCALE, Number(value))
+    );
+  }
+
+  function clampThreshold(value) {
+    return Math.min(
+      MAX_THRESHOLD,
+      Math.max(MIN_THRESHOLD, Math.round(Number(value)))
+    );
+  }
+
+  function captureScrollCenter(element) {
+    const scrollWidth = Math.max(1, element.scrollWidth);
+    const scrollHeight = Math.max(1, element.scrollHeight);
+
+    return {
+      x: (element.scrollLeft + element.clientWidth / 2) / scrollWidth,
+      y: (element.scrollTop + element.clientHeight / 2) / scrollHeight
+    };
+  }
+
+  function restoreScrollCenter(element, center) {
+    window.requestAnimationFrame(() => {
+      element.scrollLeft = center.x * element.scrollWidth - element.clientWidth / 2;
+      element.scrollTop = center.y * element.scrollHeight - element.clientHeight / 2;
+    });
+  }
+
+  function attachDragHandlers(canvasWrap, canvas, result) {
+    let isDragging = false;
+    let lastClientX = 0;
+    let lastClientY = 0;
+    let dragTimer = null;
+
+    const scheduleDragRender = () => {
+      window.clearTimeout(dragTimer);
+
+      dragTimer = window.setTimeout(() => {
+        scheduleTileRender(result, 0);
+      }, 70);
+    };
+
+    canvasWrap.addEventListener("pointerdown", (event) => {
+      isDragging = true;
+      lastClientX = event.clientX;
+      lastClientY = event.clientY;
+      canvas.classList.add("dragging");
+      canvasWrap.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    });
+
+    canvasWrap.addEventListener("pointermove", (event) => {
+      if (!isDragging) {
+        return;
+      }
+
+      const dx = Math.round((event.clientX - lastClientX) / result.zoom);
+      const dy = Math.round((event.clientY - lastClientY) / result.zoom);
+
+      if (dx !== 0 || dy !== 0) {
+        result.offsetX += dx;
+        result.offsetY += dy;
+        lastClientX = event.clientX;
+        lastClientY = event.clientY;
+        updateControlValues(result);
+        scheduleDragRender();
+      }
+    });
+
+    canvasWrap.addEventListener("pointerup", (event) => {
+      isDragging = false;
+      canvas.classList.remove("dragging");
+
+      try {
+        canvasWrap.releasePointerCapture(event.pointerId);
+      } catch (_) {
+        // Ignore if pointer capture is already released.
+      }
+
+      scheduleTileRender(result, 0);
+    });
+
+    canvasWrap.addEventListener("pointercancel", () => {
+      isDragging = false;
+      canvas.classList.remove("dragging");
+      scheduleTileRender(result, 0);
+    });
   }
 
   function sleep(ms) {
