@@ -1,0 +1,829 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <title>PDF Diff Browser Only</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      margin: 24px;
+      background: #f6f6f6;
+      color: #222;
+    }
+
+    h1 {
+      margin-top: 0;
+    }
+
+    .panel {
+      background: white;
+      border: 1px solid #ddd;
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+
+    .row {
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+      align-items: center;
+    }
+
+    label {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 14px;
+    }
+
+    input[type="file"],
+    input[type="text"],
+    select {
+      padding: 8px;
+      min-width: 260px;
+    }
+
+    input[type="range"] {
+      width: 260px;
+    }
+
+    input[type="color"] {
+      width: 80px;
+      height: 38px;
+      padding: 4px;
+      cursor: pointer;
+    }
+
+    button {
+      padding: 10px 18px;
+      border: none;
+      border-radius: 8px;
+      background: #222;
+      color: white;
+      cursor: pointer;
+      font-size: 15px;
+    }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .hint {
+      font-size: 13px;
+      color: #666;
+      line-height: 1.45;
+    }
+
+    .status {
+      margin-top: 12px;
+      font-size: 14px;
+      color: #444;
+    }
+
+    .page-result {
+      background: white;
+      border: 1px solid #ddd;
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 20px;
+    }
+
+    .page-title {
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+
+    .stats {
+      font-size: 13px;
+      color: #555;
+      margin-bottom: 12px;
+      line-height: 1.5;
+    }
+
+    .stat-line {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin: 2px 0;
+    }
+
+    .color-swatch {
+      width: 13px;
+      height: 13px;
+      border-radius: 3px;
+      border: 1px solid rgba(0, 0, 0, 0.35);
+      display: inline-block;
+      flex: 0 0 auto;
+    }
+
+    .canvas-wrap {
+      overflow: auto;
+      border: 1px solid #ddd;
+      background: #eee;
+      max-height: 80vh;
+    }
+
+    canvas {
+      display: block;
+      max-width: 100%;
+      height: auto;
+      background: white;
+    }
+
+    .error {
+      color: #b00020;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+
+<h1 data-i18n="appTitle">PDF Diff - сравнение PDF в браузере</h1>
+
+<div class="panel">
+  <div class="row">
+    <label>
+      <span data-i18n="languageLabel">Язык</span>
+      <select id="language">
+        <option value="ru">Русский</option>
+        <option value="en">English</option>
+      </select>
+    </label>
+  </div>
+
+  <div class="row">
+    <label>
+      <span data-i18n="firstPdfLabel">Старый PDF</span>
+      <input id="pdfA" type="file" accept="application/pdf" />
+    </label>
+
+    <label>
+      <span data-i18n="secondPdfLabel">Новый PDF</span>
+      <input id="pdfB" type="file" accept="application/pdf" />
+    </label>
+  </div>
+
+  <div class="row">
+    <label>
+      <span data-i18n="modeLabel">Режим сравнения</span>
+      <select id="mode">
+        <option value="all" data-i18n="modeAll">Все страницы 1 к 1</option>
+        <option value="custom" data-i18n="modeCustom">Указать страницы вручную</option>
+      </select>
+    </label>
+
+    <label>
+      <span data-i18n="pagesLabel">Страницы</span>
+      <input
+        id="mapping"
+        type="text"
+        placeholder="Например: 1:1, 2:5, 3:6"
+        data-i18n-placeholder="mappingPlaceholder"
+        disabled
+      />
+    </label>
+  </div>
+
+  <div class="row">
+    <label>
+      <span>
+        <span data-i18n="sensitivityLabel">Чувствительность</span>:
+        <span id="thresholdValue">35</span>
+      </span>
+      <input id="threshold" type="range" min="1" max="150" value="35" />
+    </label>
+
+    <label>
+      <span>
+        <span data-i18n="scaleLabel">Масштаб рендера</span>:
+        <span id="scaleValue">1.5</span>x
+      </span>
+      <input id="scale" type="range" min="0.8" max="3" step="0.1" value="1.5" />
+    </label>
+
+    <label>
+      <span data-i18n="colorOnlyA">Цвет только в первом PDF</span>
+      <input id="colorOnlyA" type="color" value="#e53935" />
+    </label>
+
+    <label>
+      <span data-i18n="colorOnlyB">Цвет только во втором PDF</span>
+      <input id="colorOnlyB" type="color" value="#1e88e5" />
+    </label>
+  </div>
+
+  <div class="row">
+    <button id="compareBtn" data-i18n="compareButton">Сравнить</button>
+    <button id="clearBtn" type="button" data-i18n="clearButton">Очистить результат</button>
+  </div>
+
+  <div class="hint" id="hint"></div>
+
+  <div id="status" class="status"></div>
+</div>
+
+<div id="result"></div>
+
+<script type="module">
+  import * as pdfjsLib from "./pdf.mjs";
+
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "./pdf.worker.mjs";
+
+  const translations = {
+    ru: {
+      documentTitle: "PDF Diff Browser Only",
+      appTitle: "PDF Diff - сравнение PDF в браузере",
+      languageLabel: "Язык",
+      firstPdfLabel: "Старый PDF",
+      secondPdfLabel: "Новый PDF",
+      modeLabel: "Режим сравнения",
+      modeAll: "Все страницы 1 к 1",
+      modeCustom: "Указать страницы вручную",
+      pagesLabel: "Страницы",
+      mappingPlaceholder: "Например: 1:1, 2:5, 3:6",
+      sensitivityLabel: "Чувствительность",
+      scaleLabel: "Масштаб рендера",
+      colorOnlyA: "Цвет только в первом PDF",
+      colorOnlyB: "Цвет только во втором PDF",
+      compareButton: "Сравнить",
+      clearButton: "Очистить результат",
+      hintHtml:
+        'Ручной формат: <code>1:1, 2:5, 3:6</code>. Это значит: страница 1 первого PDF против страницы 1 второго, страница 2 против страницы 5 и так далее.',
+
+      loadingPdfs: "Загружаю PDF...",
+      comparingPages: "Сравниваю {current} из {total}: страница {pageA} ↔ {pageB}",
+      done: "Готово. Сравнено страниц: {count}.",
+
+      selectBothPdfs: "Выберите оба PDF-файла.",
+      noPages: "Нет страниц для сравнения.",
+      emptyMapping: "Укажите пары страниц, например: 1:1, 2:5, 3:6",
+      invalidPairFormat: 'Неверный формат пары: "{pair}". Нужно так: 1:1',
+      invalidPageNumbers: 'Неверные номера страниц в паре: "{pair}"',
+      positivePageNumbers: 'Номера страниц должны быть больше 0: "{pair}"',
+      pageOutOfRange: "Страница {pageNumber} вне диапазона {label}. Всего страниц: {totalPages}.",
+      firstPdfGenitive: "первого PDF",
+      secondPdfGenitive: "второго PDF",
+
+      pageTitle: "Страница {pageA} ↔ {pageB}",
+      totalDiffs: "Всего отличий: {changedPixels} из {totalPixels} ({changedPercent}%)",
+      onlyFirst: "Только в первом PDF: {pixels} пикселей",
+      onlySecond: "Только во втором PDF: {pixels} пикселей",
+      modifiedBoth: "Изменено в обоих: {pixels} пикселей"
+    },
+
+    en: {
+      documentTitle: "PDF Diff Browser Only",
+      appTitle: "PDF Diff - browser-only PDF comparison",
+      languageLabel: "Language",
+      firstPdfLabel: "First PDF",
+      secondPdfLabel: "Second PDF",
+      modeLabel: "Comparison mode",
+      modeAll: "All pages 1 to 1",
+      modeCustom: "Custom page mapping",
+      pagesLabel: "Pages",
+      mappingPlaceholder: "Example: 1:1, 2:5, 3:6",
+      sensitivityLabel: "Sensitivity",
+      scaleLabel: "Render scale",
+      colorOnlyA: "Color for first PDF only",
+      colorOnlyB: "Color for second PDF only",
+      compareButton: "Compare",
+      clearButton: "Clear results",
+      hintHtml:
+        'Custom format: <code>1:1, 2:5, 3:6</code>. This means: page 1 of the first PDF against page 1 of the second PDF, page 2 against page 5, and so on.',
+
+      loadingPdfs: "Loading PDFs...",
+      comparingPages: "Comparing {current} of {total}: page {pageA} ↔ {pageB}",
+      done: "Done. Compared pages: {count}.",
+
+      selectBothPdfs: "Select both PDF files.",
+      noPages: "No pages to compare.",
+      emptyMapping: "Enter page pairs, for example: 1:1, 2:5, 3:6",
+      invalidPairFormat: 'Invalid pair format: "{pair}". Use: 1:1',
+      invalidPageNumbers: 'Invalid page numbers in pair: "{pair}"',
+      positivePageNumbers: 'Page numbers must be greater than 0: "{pair}"',
+      pageOutOfRange: "Page {pageNumber} is outside the range of the {label}. Total pages: {totalPages}.",
+      firstPdfGenitive: "first PDF",
+      secondPdfGenitive: "second PDF",
+
+      pageTitle: "Page {pageA} ↔ {pageB}",
+      totalDiffs: "Total differences: {changedPixels} of {totalPixels} ({changedPercent}%)",
+      onlyFirst: "Only in first PDF: {pixels} pixels",
+      onlySecond: "Only in second PDF: {pixels} pixels",
+      modifiedBoth: "Modified in both: {pixels} pixels"
+    }
+  };
+
+  class I18nError extends Error {
+    constructor(key, vars = {}) {
+      super(key);
+      this.key = key;
+      this.vars = vars;
+    }
+  }
+
+  const languageSelect = document.getElementById("language");
+  const pdfAInput = document.getElementById("pdfA");
+  const pdfBInput = document.getElementById("pdfB");
+  const modeSelect = document.getElementById("mode");
+  const mappingInput = document.getElementById("mapping");
+  const thresholdInput = document.getElementById("threshold");
+  const thresholdValue = document.getElementById("thresholdValue");
+  const scaleInput = document.getElementById("scale");
+  const scaleValue = document.getElementById("scaleValue");
+  const colorOnlyAInput = document.getElementById("colorOnlyA");
+  const colorOnlyBInput = document.getElementById("colorOnlyB");
+  const compareBtn = document.getElementById("compareBtn");
+  const clearBtn = document.getElementById("clearBtn");
+  const statusEl = document.getElementById("status");
+  const resultEl = document.getElementById("result");
+  const hintEl = document.getElementById("hint");
+
+  let currentStatus = null;
+  let pageResults = [];
+
+  languageSelect.addEventListener("change", () => {
+    applyTranslations();
+    renderStatus();
+    renderResults();
+  });
+
+  modeSelect.addEventListener("change", () => {
+    mappingInput.disabled = modeSelect.value !== "custom";
+  });
+
+  thresholdInput.addEventListener("input", () => {
+    thresholdValue.textContent = thresholdInput.value;
+  });
+
+  scaleInput.addEventListener("input", () => {
+    scaleValue.textContent = scaleInput.value;
+  });
+
+  clearBtn.addEventListener("click", () => {
+    pageResults = [];
+    resultEl.innerHTML = "";
+    currentStatus = null;
+    statusEl.className = "status";
+    statusEl.textContent = "";
+  });
+
+  compareBtn.addEventListener("click", async () => {
+    try {
+      pageResults = [];
+      resultEl.innerHTML = "";
+      currentStatus = null;
+      statusEl.className = "status";
+
+      if (!pdfAInput.files[0] || !pdfBInput.files[0]) {
+        throw new I18nError("selectBothPdfs");
+      }
+
+      compareBtn.disabled = true;
+      showStatus("loadingPdfs");
+
+      const pdfA = await loadPdf(pdfAInput.files[0]);
+      const pdfB = await loadPdf(pdfBInput.files[0]);
+
+      const pairs = getPagePairs(pdfA, pdfB);
+
+      if (!pairs.length) {
+        throw new I18nError("noPages");
+      }
+
+      for (let i = 0; i < pairs.length; i++) {
+        const [pageA, pageB] = pairs[i];
+
+        showStatus("comparingPages", {
+          current: i + 1,
+          total: pairs.length,
+          pageA,
+          pageB
+        });
+
+        validatePageNumber(pageA, pdfA.numPages, "firstPdfGenitive");
+        validatePageNumber(pageB, pdfB.numPages, "secondPdfGenitive");
+
+        const canvasA = await renderPage(pdfA, pageA);
+        const canvasB = await renderPage(pdfB, pageB);
+
+        const diffResult = makeOverlayDiff(canvasA, canvasB);
+
+        addPageResult({
+          pageA,
+          pageB,
+          diffCanvas: diffResult.canvas,
+          changedPixels: diffResult.changedPixels,
+          onlyAPixels: diffResult.onlyAPixels,
+          onlyBPixels: diffResult.onlyBPixels,
+          modifiedPixels: diffResult.modifiedPixels,
+          totalPixels: diffResult.totalPixels,
+          changedPercent: diffResult.changedPercent,
+          onlyAColor: diffResult.onlyAColor,
+          onlyBColor: diffResult.onlyBColor,
+          modifiedColor: diffResult.modifiedColor
+        });
+
+        await sleep(20);
+      }
+
+      showStatus("done", { count: pairs.length });
+    } catch (error) {
+      statusEl.className = "status error";
+
+      if (error instanceof I18nError) {
+        showStatus(error.key, error.vars, true);
+      } else {
+        currentStatus = null;
+        statusEl.textContent = error.message || String(error);
+      }
+    } finally {
+      compareBtn.disabled = false;
+    }
+  });
+
+  applyTranslations();
+
+  function getCurrentLanguage() {
+    return languageSelect.value === "en" ? "en" : "ru";
+  }
+
+  function getLocale() {
+    return getCurrentLanguage() === "en" ? "en-US" : "ru-RU";
+  }
+
+  function t(key, vars = {}) {
+    const lang = getCurrentLanguage();
+    let text = translations[lang][key] || translations.ru[key] || key;
+
+    for (const [name, value] of Object.entries(vars)) {
+      text = text.replaceAll(`{${name}}`, String(value));
+    }
+
+    return text;
+  }
+
+  function formatNumber(value) {
+    return value.toLocaleString(getLocale());
+  }
+
+  function applyTranslations() {
+    const lang = getCurrentLanguage();
+
+    document.documentElement.lang = lang;
+    document.title = t("documentTitle");
+
+    document.querySelectorAll("[data-i18n]").forEach((element) => {
+      element.textContent = t(element.dataset.i18n);
+    });
+
+    document.querySelectorAll("[data-i18n-placeholder]").forEach((element) => {
+      element.placeholder = t(element.dataset.i18nPlaceholder);
+    });
+
+    hintEl.innerHTML = t("hintHtml");
+  }
+
+  function showStatus(key, vars = {}, isError = false) {
+    currentStatus = { key, vars, isError };
+    renderStatus();
+  }
+
+  function renderStatus() {
+    if (!currentStatus) {
+      return;
+    }
+
+    statusEl.className = currentStatus.isError ? "status error" : "status";
+    statusEl.textContent = t(currentStatus.key, currentStatus.vars);
+  }
+
+  async function loadPdf(file) {
+    const buffer = await file.arrayBuffer();
+
+    return await pdfjsLib.getDocument({
+      data: buffer
+    }).promise;
+  }
+
+  async function renderPage(pdf, pageNumber) {
+    const scale = Number(scaleInput.value);
+    const page = await pdf.getPage(pageNumber);
+    const viewport = page.getViewport({ scale });
+
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+    canvas.width = Math.floor(viewport.width);
+    canvas.height = Math.floor(viewport.height);
+
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    await page.render({
+      canvasContext: ctx,
+      viewport
+    }).promise;
+
+    return canvas;
+  }
+
+  function getPagePairs(pdfA, pdfB) {
+    if (modeSelect.value === "all") {
+      const count = Math.min(pdfA.numPages, pdfB.numPages);
+      const pairs = [];
+
+      for (let i = 1; i <= count; i++) {
+        pairs.push([i, i]);
+      }
+
+      return pairs;
+    }
+
+    return parseCustomMapping(mappingInput.value);
+  }
+
+  function parseCustomMapping(value) {
+    const text = value.trim();
+
+    if (!text) {
+      throw new I18nError("emptyMapping");
+    }
+
+    return text.split(",").map((part) => {
+      const pair = part.trim();
+
+      if (!pair.includes(":")) {
+        throw new I18nError("invalidPairFormat", { pair });
+      }
+
+      const [left, right] = pair.split(":").map((x) => Number(x.trim()));
+
+      if (!Number.isInteger(left) || !Number.isInteger(right)) {
+        throw new I18nError("invalidPageNumbers", { pair });
+      }
+
+      if (left < 1 || right < 1) {
+        throw new I18nError("positivePageNumbers", { pair });
+      }
+
+      return [left, right];
+    });
+  }
+
+  function validatePageNumber(pageNumber, totalPages, labelKey) {
+    if (pageNumber < 1 || pageNumber > totalPages) {
+      throw new I18nError("pageOutOfRange", {
+        pageNumber,
+        label: t(labelKey),
+        totalPages
+      });
+    }
+  }
+
+  function makeOverlayDiff(canvasA, canvasB) {
+    const threshold = Number(thresholdInput.value);
+
+    const onlyAColorHex = colorOnlyAInput.value;
+    const onlyBColorHex = colorOnlyBInput.value;
+
+    const onlyAColor = hexToRgb(onlyAColorHex);
+    const onlyBColor = hexToRgb(onlyBColorHex);
+    const changedColor = mixColors(onlyAColor, onlyBColor);
+    const changedColorCss = rgbToCss(changedColor);
+
+    const width = Math.max(canvasA.width, canvasB.width);
+    const height = Math.max(canvasA.height, canvasB.height);
+
+    const normalizedA = normalizeCanvas(canvasA, width, height);
+    const normalizedB = normalizeCanvas(canvasB, width, height);
+
+    const ctxA = normalizedA.getContext("2d", { willReadFrequently: true });
+    const ctxB = normalizedB.getContext("2d", { willReadFrequently: true });
+
+    const imageA = ctxA.getImageData(0, 0, width, height);
+    const imageB = ctxB.getImageData(0, 0, width, height);
+
+    const outCanvas = document.createElement("canvas");
+    outCanvas.width = width;
+    outCanvas.height = height;
+
+    const outCtx = outCanvas.getContext("2d", { willReadFrequently: true });
+    const outImage = outCtx.createImageData(width, height);
+
+    let onlyAPixels = 0;
+    let onlyBPixels = 0;
+    let changedPixels = 0;
+
+    const totalPixels = width * height;
+
+    for (let i = 0; i < imageA.data.length; i += 4) {
+      const rA = imageA.data[i];
+      const gA = imageA.data[i + 1];
+      const bA = imageA.data[i + 2];
+
+      const rB = imageB.data[i];
+      const gB = imageB.data[i + 1];
+      const bB = imageB.data[i + 2];
+
+      const diff =
+        Math.abs(rA - rB) +
+        Math.abs(gA - gB) +
+        Math.abs(bA - bB);
+
+      const aIsBlank = isBlankPixel(rA, gA, bA);
+      const bIsBlank = isBlankPixel(rB, gB, bB);
+
+      if (diff > threshold) {
+        if (!aIsBlank && bIsBlank) {
+          setPixel(outImage.data, i, onlyAColor.r, onlyAColor.g, onlyAColor.b, 210);
+          onlyAPixels++;
+        } else if (aIsBlank && !bIsBlank) {
+          setPixel(outImage.data, i, onlyBColor.r, onlyBColor.g, onlyBColor.b, 210);
+          onlyBPixels++;
+        } else {
+          setPixel(outImage.data, i, changedColor.r, changedColor.g, changedColor.b, 190);
+          changedPixels++;
+        }
+      } else {
+        setPixel(outImage.data, i, rB, gB, bB, 80);
+      }
+    }
+
+    outCtx.putImageData(outImage, 0, 0);
+
+    const diffPixels = onlyAPixels + onlyBPixels + changedPixels;
+
+    return {
+      canvas: outCanvas,
+      changedPixels: diffPixels,
+      onlyAPixels,
+      onlyBPixels,
+      modifiedPixels: changedPixels,
+      totalPixels,
+      changedPercent: totalPixels ? (diffPixels / totalPixels) * 100 : 0,
+      onlyAColor: onlyAColorHex,
+      onlyBColor: onlyBColorHex,
+      modifiedColor: changedColorCss
+    };
+  }
+
+  function isBlankPixel(r, g, b) {
+    const blankLimit = 245;
+    return r >= blankLimit && g >= blankLimit && b >= blankLimit;
+  }
+
+  function hexToRgb(hex) {
+    const clean = hex.replace("#", "");
+
+    return {
+      r: parseInt(clean.slice(0, 2), 16),
+      g: parseInt(clean.slice(2, 4), 16),
+      b: parseInt(clean.slice(4, 6), 16)
+    };
+  }
+
+  function mixColors(a, b) {
+    return {
+      r: Math.round((a.r + b.r) / 2),
+      g: Math.round((a.g + b.g) / 2),
+      b: Math.round((a.b + b.b) / 2)
+    };
+  }
+
+  function rgbToCss(color) {
+    return `rgb(${color.r}, ${color.g}, ${color.b})`;
+  }
+
+  function setPixel(data, index, r, g, b, alpha) {
+    data[index] = r;
+    data[index + 1] = g;
+    data[index + 2] = b;
+    data[index + 3] = alpha;
+  }
+
+  function normalizeCanvas(sourceCanvas, width, height) {
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+    canvas.width = width;
+    canvas.height = height;
+
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(sourceCanvas, 0, 0);
+
+    return canvas;
+  }
+
+  function addPageResult(result) {
+    pageResults.push(result);
+    resultEl.appendChild(createPageResultElement(result));
+  }
+
+  function renderResults() {
+    resultEl.innerHTML = "";
+
+    for (const result of pageResults) {
+      resultEl.appendChild(createPageResultElement(result));
+    }
+  }
+
+  function createPageResultElement({
+    pageA,
+    pageB,
+    diffCanvas,
+    changedPixels,
+    onlyAPixels,
+    onlyBPixels,
+    modifiedPixels,
+    totalPixels,
+    changedPercent,
+    onlyAColor,
+    onlyBColor,
+    modifiedColor
+  }) {
+    const block = document.createElement("div");
+    block.className = "page-result";
+
+    const title = document.createElement("div");
+    title.className = "page-title";
+    title.textContent = t("pageTitle", { pageA, pageB });
+
+    const stats = document.createElement("div");
+    stats.className = "stats";
+
+    stats.appendChild(createTextStatLine(
+      t("totalDiffs", {
+        changedPixels: formatNumber(changedPixels),
+        totalPixels: formatNumber(totalPixels),
+        changedPercent: changedPercent.toFixed(3)
+      })
+    ));
+
+    stats.appendChild(createColorStatLine(
+      onlyAColor,
+      t("onlyFirst", {
+        pixels: formatNumber(onlyAPixels)
+      })
+    ));
+
+    stats.appendChild(createColorStatLine(
+      onlyBColor,
+      t("onlySecond", {
+        pixels: formatNumber(onlyBPixels)
+      })
+    ));
+
+    stats.appendChild(createColorStatLine(
+      modifiedColor,
+      t("modifiedBoth", {
+        pixels: formatNumber(modifiedPixels)
+      })
+    ));
+
+    const canvasWrap = document.createElement("div");
+    canvasWrap.className = "canvas-wrap";
+    canvasWrap.appendChild(diffCanvas);
+
+    block.appendChild(title);
+    block.appendChild(stats);
+    block.appendChild(canvasWrap);
+
+    return block;
+  }
+
+  function createTextStatLine(text) {
+    const line = document.createElement("div");
+    line.className = "stat-line";
+    line.textContent = text;
+    return line;
+  }
+
+  function createColorStatLine(color, text) {
+    const line = document.createElement("div");
+    line.className = "stat-line";
+
+    const swatch = document.createElement("span");
+    swatch.className = "color-swatch";
+    swatch.style.backgroundColor = color;
+
+    const label = document.createElement("span");
+    label.textContent = text;
+
+    line.appendChild(swatch);
+    line.appendChild(label);
+
+    return line;
+  }
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+</script>
+
+</body>
+</html>
